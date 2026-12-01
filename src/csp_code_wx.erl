@@ -987,6 +987,7 @@ cell("St", V, Sts, Names) ->
 	false  -> maps:get(V, Names, integer_to_list(V))
     end;
 cell(_C, V, _Sts, _Names) when is_integer(V) -> integer_to_list(V);
+cell(_C, V, _Sts, _Names) when is_float(V) -> csp_code:show(V);  % a Q16.16
 cell(_C, V, _Sts, _Names) -> flat(V).
 
 flat(T) -> lists:flatten(io_lib:format("~ts", [lists:flatten(T)])).

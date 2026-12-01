@@ -668,9 +668,13 @@ look_values(#{trace := {Rows, M}, look := L}) ->
     Rx = [{{part, Buf, "rx"}, X} || {Buf, _, _} <- maps:get(frames, M),
 				   X <- [proplists:get_value(Buf ++ "_rx", B)],
 				   is_integer(X)],
+    %% a frame's bytes as B[K], for a #local or a #field read over them
+    Bytes = [{Buf ++ "[" ++ integer_to_list(K) ++ "]", X}
+	     || {Buf, _, Size} <- maps:get(frames, M), K <- lists:seq(0, Size - 1),
+		X <- [proplists:get_value(byte_col(Buf, K), B)], is_integer(X)],
     maps:from_list([{"State", X} || {"St", X} <- State] ++
 		       [{C, X} || {C, X} <- State, C =/= "St"] ++
-		       Inputs ++ Timers ++ Rx).
+		       Inputs ++ Timers ++ Rx ++ Bytes).
 
 %% The cycle the walk shows, for the panel to show too: none while live, or
 %% #{values, step, steps, ms} -- the signals as the code view has them, an
@@ -1028,8 +1032,15 @@ paint1(V = #{tabs := Tabs, tab := I, last := Live, fired := Now0,
 				       0, items(V))
 	       end,
     #{env := MEnv, vars := MVars} = hd(Tabs),
+    %% A value the walked trace has no say about -- an input no rule reads,
+    %% which varp leaves out, a buffer -- is any value, `-' as the trace
+    %% table says it; live, `?' is a value csp has not dumped yet.
     Val = fun(N, E, Vs) ->
-		  show(candyspeak_eval:eval({field, 0, {'WORD', 0, N}}, Vs, E))
+		  case {candyspeak_eval:eval({field, 0, {'WORD', 0, N}}, Vs, E),
+			Look} of
+		      {unknown, L} when L =/= none -> "-";
+		      {X, _} -> show(X)
+		  end
 	  end,
     Txt = [{"csp_st", "State " ++ state_name(V, maps:get("State", Last0, 0))}] ++
 	[{"m_" ++ N, Val(N, MEnv, Last0)} || {_, N} <- MVars] ++

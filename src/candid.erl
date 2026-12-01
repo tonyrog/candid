@@ -36,7 +36,7 @@
 -include("candid.hrl").
 -include_lib("kernel/include/file.hrl").
 
--define(PREFS, [dir, values, tcp_recent, keys]).   % kept besides the views, see pref/1
+-define(PREFS, [dir, values, tcp_recent, keys, solver]). % kept besides the views, see pref/1
 -define(PERIOD,    100).   % ms between cycles -- the DEFAULT, see period/0
 %% What the tick rate may be set to, from the bar. 100 ms was chosen for lamps;
 %% a plot wants a good deal more than ten samples a second, and a program with
@@ -283,18 +283,109 @@ tabs(#{ws := Ws}) ->
 tabs(_) -> [].
 
 %% A tab's event: {go, File, Side} -- the panel rebuilt on File, the target
-%% the tab's -- or none.
+%% the tab's -- {close, Id, Side}, a tab to close (close_tab/4 asks about
+%% what is not saved and ends the program on the last), or none.
 tab_event("tab=" ++ I, Side = #{ws := Ws}) ->
     case candid_file:activate(Ws, list_to_integer(I)) of
 	{ok, Ws1} -> tab_go(Side#{ws := Ws1});
 	_ -> none
     end;
 tab_event("close=" ++ I, Side = #{ws := Ws}) ->
-    case candid_file:files(Ws) of
-	[_] -> none;                    % the last one stays
-	_ -> tab_go(Side#{ws := candid_file:close(Ws, list_to_integer(I))})
+    Id = list_to_integer(I),
+    case [F || F = #{id := J} <- candid_file:files(Ws), J =:= Id] of
+	[_] -> {close, Id, Side};
+	[] -> none
     end;
 tab_event(_, _Side) -> none.
+
+%% A tab closed. What it has that is not saved -- a file edited or written
+%% by the chat, the editor's text -- is asked about first: save it, close
+%% without, or keep the tab (cancel). The last tab closed ends the program,
+%% as closing the window does: {keep, S}, {go, File, Side} or {quit, S}.
+%% S is the panel's state or, with no program running, the wait loop's W;
+%% Code the code view, whose editor may hold the active tab's text.
+close_tab(U, S = #{ws := Ws}, Id, Code) ->
+    [F] = [G || G = #{id := J} <- candid_file:files(Ws), J =:= Id],
+    Edited = case candid_file:active(Ws) of
+		 #{id := Id} -> csp_code:edit_text(Code) =/= none;
+		 _ -> false
+	     end,
+    R = case maps:get(dirty, F) orelse Edited of
+	    false -> {ok, S};
+	    true ->
+		case ui(U, ask_save, [maps:get(run, S), candid_file:label(F)]) of
+		    save -> save_tab(U, S, F, Edited);
+		    discard -> {ok, S};
+		    cancel -> cancel
+		end
+	end,
+    case R of
+	cancel -> {keep, S};
+	{ok, S1 = #{ws := Ws1}} ->
+	    case candid_file:files(Ws1) of
+		[_] -> {quit, S1};
+		_ ->
+		    Side = side(S1#{ws := candid_file:close(Ws1, Id)}),
+		    case tab_go(Side) of
+			{go, File, Side1} -> {go, File, Side1};
+			none -> {keep, S1}
+		    end
+	    end
+    end.
+
+%% The tab's file saved, asked where when it has no name: {ok, S1}, or
+%% cancel when the dialog was. The active tab's text is the editor's
+%% (save_edited); the panel it asks to build again from the saved file is
+%% not wanted, the tab is closing.
+save_tab(U, S = #{ws := Ws}, F = #{id := Id}, Edited) ->
+    S1 = case {Edited, candid_file:active(Ws)} of
+	     {true, #{id := Id}} -> save_edited(U, S, save);
+	     _ -> save_other(U, S, F)
+	 end,
+    receive {caned_saved, _, _} -> ok after 0 -> ok end,
+    case [G || G = #{id := J} <- candid_file:files(maps:get(ws, S1)), J =:= Id] of
+	[#{dirty := false}] -> {ok, S1};
+	_ -> cancel
+    end.
+
+%% A tab's file saved, the active one or another; ask for a name when it
+%% has none.
+save_other(U, S = #{ws := Ws}, F) ->
+    case save_path(U, S, F, save) of
+	cancel -> S;
+	Path ->
+	    case candid_file:save(F, Path) of
+		{ok, F1} ->
+		    io:format("saved ~s~n", [Path]),
+		    S1 = S#{ws := candid_file:update(Ws, F1)},
+		    ui(U, tabs, [maps:get(run, S1), tabs(S1)]),
+		    S1;
+		{error, Why} ->
+		    io:format("panel: not saved: ~p~n", [Why]),
+		    S
+	    end
+    end.
+
+%% The window closing with tabs not saved: each is asked about, as a tab
+%% closed is, and a cancel keeps the window. {ok, S1} | cancel. Only where
+%% the renderer can still ask: a browser that closed its page is gone.
+ask_unsaved(U, S = #{ws := Ws}) ->
+    Dirty = [F || F = #{dirty := true} <- candid_file:files(Ws)],
+    case ui(U, can_ask, [maps:get(run, S)]) of
+	false -> {ok, S};
+	true ->
+	    lists:foldl(
+	      fun(_F, cancel) -> cancel;
+		 (#{id := Id}, {ok, Si}) ->
+		      [F] = [G || G = #{id := J} <- candid_file:files(maps:get(ws, Si)),
+				  J =:= Id],
+		      case ui(U, ask_save, [maps:get(run, Si), candid_file:label(F)]) of
+			  save -> save_tab(U, Si, F, false);
+			  discard -> {ok, Si};
+			  cancel -> cancel
+		      end
+	      end, {ok, S}, Dirty)
+    end.
 
 tab_go(Side = #{ws := Ws}) ->
     case candid_file:active(Ws) of
@@ -1507,6 +1598,12 @@ hue_from_words(Name) ->
 wait_tab(U, Where, File, W, Tag) ->
     case tab_event(Tag, side(W)) of
 	{go, File1, Side1} -> render(U, Where, File1, Side1);
+	{close, Id, _} ->
+	    case close_tab(U, W, Id, undefined) of
+		{go, File1, Side1} -> render(U, Where, File1, Side1);
+		{keep, W1} -> wait_for_pick(U, Where, File, W1);
+		{quit, _} -> keep_settings(), ui(U, bye, [Where])
+	    end;
 	none -> wait_for_pick(U, Where, File, W)
     end.
 
@@ -1647,6 +1744,11 @@ loop(U, Link, S) ->
 	{csp_solve, closed} ->
 	    S1 = code_do(U, Link, S, csp_code:trace(maps:get(code, S), none)),
 	    loop(U, Link, unreplay(U, Link, S1));
+	%% The solver's lines, kept per file with the settings: written from
+	%% here, the process whose views they are kept with.
+	{csp_solve, pref, K, V} ->
+	    set_pref(K, V),
+	    loop(U, Link, S);
 
 	%% Draw on the TICK, not on the dump. csp only dumps what changed, so a
 	%% trace driven by dumps stops moving as soon as the program settles --
@@ -1758,6 +1860,18 @@ tab_ui(U, Link, S, Tag) ->
 	    csp_link:close(Link),
 	    flush(),
 	    render(U, maps:get(where, S), File, Side);
+	{close, Id, _} ->
+	    case close_tab(U, S, Id, maps:get(code, S)) of
+		{go, File, Side} ->
+		    csp_link:close(Link),
+		    flush(),
+		    render(U, maps:get(where, S), File, Side);
+		{keep, S1} -> loop(U, Link, S1);
+		{quit, S1} ->
+		    keep_settings(),
+		    csp_link:close(Link),
+		    ui(U, bye, [maps:get(where, S1)])
+	    end;
 	none -> loop(U, Link, S)
     end.
 
@@ -1922,9 +2036,16 @@ act_ui(U, Link, S, {widget, Data}) ->
 act_ui(U, Link, S, {widgets, Ds}) ->
     [set_widget(Link, S, D) || D <- Ds],
     loop(U, Link, S);
-act_ui(_U, Link, _S, closed) ->
-    keep_settings(),
-    csp_link:close(Link);
+%% The window closed: what is not saved is asked about first, and a
+%% cancel keeps the window (wx does not close it on its own: the event is
+%% ours).
+act_ui(U, Link, S, closed) ->
+    case ask_unsaved(U, S) of
+	{ok, _} ->
+	    keep_settings(),
+	    csp_link:close(Link);
+	cancel -> loop(U, Link, S)
+    end;
 act_ui(U, Link, S, none) ->
     loop(U, Link, S).
 
@@ -1946,8 +2067,9 @@ set_widget(Link, S, Data) ->
 %% steps. A replay runs paused, so the bar says so.
 %%
 %% While the code view walks a trace, the widgets and the clock show the
-%% cycle it is on -- the key pressed lit, the state the trace has -- and csp's
-%% own values come back when it stops.
+%% cycle it is on -- the key pressed lit, the state the trace has, a slider
+%% and a value field moved to the input the model chose (follow/3) -- and
+%% csp's own values come back when it stops.
 code_do(U, Link, S0, Code0) ->
     Was = csp_code:look(maps:get(code, S0, undefined)),
     {Acts, Code} = csp_code:actions(Code0),
@@ -1960,12 +2082,15 @@ code_do(U, Link, S0, Code0) ->
 		     Acts),
     case csp_code:look(Code) of
 	Was  -> S1;
-	none -> paint(U, S1, maps:to_list(maps:get(last, S1))),
+	none -> Last = maps:to_list(maps:get(last, S1)),
+		paint(U, S1, Last),
+		follow(U, S1, Last),
 		erase(candid_clock),
 		show_clock(U, S1),
 		S1;
 	#{values := Vs} ->
 	    paint(U, S1, maps:to_list(Vs)),
+	    follow(U, S1, maps:to_list(Vs)),
 	    show_clock(U, S1),
 	    S1
     end.
@@ -2145,6 +2270,18 @@ paint(U, S, Vals) ->
     Nodes = maps:get(nodes, S),
     lists:foreach(fun({Name, V}) -> ui(U, paint, [maps:find(Name, Nodes), V]) end,
 		  Vals).
+
+%% The inputs' controls -- a slider, a dial, a value field -- moved to the
+%% values: paint/3 leaves them where the hand put them, since csp owning
+%% them would fight the hand, but a trace walked is not the hand's, and
+%% a control that stays put while the model's value is shown beside it
+%% reads as if the model had not set it.
+follow(U, S, Vals) ->
+    Nodes = maps:get(nodes, S),
+    lists:foreach(fun({Name, V}) when is_integer(V) ->
+			  ui(U, follow, [maps:find(Name, Nodes), V]);
+		     (_) -> ok
+		  end, Vals).
 
 %% One column per tick, drawn incrementally: a dot per trace beats redrawing
 %% the whole trace.

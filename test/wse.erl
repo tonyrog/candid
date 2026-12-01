@@ -18,6 +18,7 @@ createTextNode(_, T)     -> ?LOG("createTextNode ~ts", [T]), {text, T}.
 appendChild(_, _, _)     -> ok.
 setStyle(_, _, V)        -> ?LOG("SYNC setStyle ~s", [V]), ok.
 set(_, _, A, V)          -> ?LOG("SYNC set ~p = ~p", [A, V]), ok.
+get(_, _, A)             -> ?LOG("SYNC get ~p", [A]), {ok, ""}.
 %% The event ids are what a test needs to fire a click at a specific widget,
 %% and they are handed out in creation order: the chooser first, then one per
 %% switch. Logged as "event N" so the test can pick them up.

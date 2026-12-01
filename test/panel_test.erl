@@ -633,13 +633,33 @@ varp_model_check() ->
     expect("{params, fixed} makes a #param its declared number",
 	   Has(T4, "define P 3;") andalso not Has(T4, "next(P)"), T4),
 
+    %% An `in' member bound to a number holds two: its declared one and the
+    %% bound one. Bound to its declared one, or not bound and not written, it
+    %% is a number -- not a state to multiply by, not a free input.
+    {_, T6} = Gen("cvals",
+		  "#variable In float = 0.0\n"
+		  "#module M\n  #variable K float in = 1.0\n"
+		  "  #variable R float in = 250.0\n  #variable U float in = 0.5\n"
+		  "  #variable Y float out = 0.0\n  #in NORMAL\n"
+		  "    Y = clip(K * In / R + U, -1.0, 1.0)\n  #end\n"
+		  "  #variable Z float out = 0.0\n  Z = K * In\n#end\n"
+		  "#M m K=0.3 R=250.0\n", []),
+    expect("a member with one number is it, one with two splits a product",
+	   Has(T6, "(m_K == 0.3000030517578125) ? ((0.3000030517578125) * (In))"
+	       " : ((1.0) * (In))") andalso
+	   Has(T6, " / (250.0)") andalso Has(T6, " + (0.5)") andalso
+	   not Has(T6, "m_U"), T6),
+    expect("outside INIT a bound member is the bound number",
+	   Has(T6, "implies (next(m_Y) == ((((((250.0) == 0) ? 0.0 : "
+	       "wrap(((0.3000030517578125) * (In))"), T6),
+
     %% varp compares exactly, so an unwrapped `next(N) == N + 1' has no
-    %% successor at 255 and every path through it is cut off.
+    %% successor at 255 and every path through it is cut off: varp's wrap(E, T).
     {Tmp5, T5} = Gen("wrap", "#variable N:8 unsigned = 255\n"
 		     "#variable S:8 integer = 127\nN = N + 1\nS = S + 1\n", []),
     expect("a store wraps at the declared width",
-	   Has(T5, "> 255 ? ((N) + (1)) - 256") andalso
-	   Has(T5, "> 127 ? ((S) + (1)) - 256"), T5),
+	   Has(T5, "wrap((N) + (1), 8/unsigned)") andalso
+	   Has(T5, "wrap((S) + (1), 8/signed)"), T5),
     case os:find_executable("varp") of
 	false -> io:format("skip  varp run (no varp on PATH)~n");
 	Varp ->
@@ -850,8 +870,10 @@ code_view_check() ->
 
 %% prove/5: no trace, and then whether there never is one. Yellow' && Green'
 %% is ruled out by the rules alone (0-induction); B' is 1 only one step after
-%% A, which is 0 after the first step (1-induction); N and M count in step,
-%% so N == 3 && M == 5 never happens, but only a run of 16 shows it.
+%% A, which is 0 after the first step -- 1-induction, until the lemmas:
+%% A is written only the constant 0, so the model assumes A == 0, and then
+%% B too, and B' closes at 0; N and M count in step, so N == 3 && M == 5
+%% never happens, but only a run of 16 shows it.
 prove_check(Sh) ->
     F = "/tmp/csp_varp_prove.csp",
     ok = file:write_file(F, "#digital B1 in 2\n#digital B2 in 3\n"
@@ -876,7 +898,8 @@ prove_check(Sh) ->
     expect("prove: Yellow && Green never read, one step more",
 	   R0r =:= {proved, 1}, R0r),
     R1 = Ask("B'"),
-    expect("prove: B' never, with one step of history", R1 =:= {proved, 1}, R1),
+    expect("prove: B' never, by the lemma A == 0 and so B == 0",
+	   R1 =:= {proved, 0}, R1),
     Ru = Ask("N == 3 && M == 5"),
     expect("prove: not within 10, not proved either", element(1, Ru) =:= none,
 	   Ru),
@@ -978,6 +1001,10 @@ model_check() ->
 	    shift_check(Sh),
 	    timer_check(Sh),
 	    shift_ops_check(Sh),
+	    timer_varp_check(Sh),
+	    fault_check(Sh),
+	    float_check(Sh),
+	    field_check(Sh),
 	    cycle_goal_check(Sh),
 	    object_check(Sh)
     end,
@@ -987,7 +1014,7 @@ model_check() ->
     ok = file:write_file("/tmp/csp_varp_abs.csp",
 			 "#variable M:1 = 0\n#variable E:1 = 0\n"
 			 "#variable On:1 = 0\n#timer T 100\n"
-			 "E = 1, On = 0 ? M && progress(T) > 3\n"),
+			 "E = 1, On = 0 ? M && progress(T) > 0.3\n"),
     {ok, Ma} = candyspeak_varp:model("/tmp/csp_varp_abs.csp", []),
     Ta = lists:flatten(maps:get(text, Ma)),
     expect("a guard keeps what translates; one free choice per rule",
@@ -1015,7 +1042,22 @@ model_check() ->
     expect("solver: lines read, comments and blanks left out",
 	   Ls =:= [{3, "assume", "!(A && B)"}, {4, "invariant", "Night => !Light'"},
 		   {5, "reach", "Go"}, {6, error, "reach what?"},
-		   {7, error, "not assume, invariant or reach: foo"}], Ls).
+		   {7, error, "not assume, invariant, reach or faults: foo"}], Ls),
+
+    %% The query kept per file -- the lines, k and the time: the file
+    %% proved last first, twenty files at most (the oldest goes), and a
+    %% file whose lines are gone forgotten.
+    Qs0 = [{"/f" ++ integer_to_list(I), "reach " ++ integer_to_list(I), 10, 60}
+	   || I <- lists:seq(1, 20)],
+    Qs1 = csp_solve:queries("/f3", {"reach X", 20, 300}, Qs0),
+    Qs2 = csp_solve:queries("/new", {"reach Y", 5, 60}, Qs1),
+    Qs3 = csp_solve:queries("/f1", {"  \n", 10, 60}, Qs2),
+    expect("solver: a file's query goes first, twenty kept, none for empty lines",
+	   hd(Qs1) =:= {"/f3", "reach X", 20, 300} andalso length(Qs1) =:= 20 andalso
+	   hd(Qs2) =:= {"/new", "reach Y", 5, 60} andalso length(Qs2) =:= 20 andalso
+	   lists:keyfind("/f20", 1, Qs2) =:= false andalso
+	   lists:keyfind("/f1", 1, Qs3) =:= false andalso length(Qs3) =:= 19,
+	   {Qs1, Qs2, Qs3}).
 
 %% A timer is two state variables and the time before each step: declared
 %% `= 1' it is started by the setup, before INIT, and a 500 ms one restarted
@@ -1160,9 +1202,12 @@ Kitchen = 0
     {ok, Mp} = candyspeak_varp:model(F, [{reach, "(Heat || Kitchen)' && Win'"},
 					 {params, fixed}]),
     Tp = lists:flatten(maps:get(text, Mp)),
+    %% Kitchen is written only the constant 0: the lemma may read it as 0
     expect("cycle: X' and (A || B)' are after(), what the cycle leaves",
-	   string:find(Tp, "reach     u_seen == 1 and ((((Heat) != 0) or "
-		       "((Kitchen) != 0)) and ((Win) != 0));") =/= nomatch, Tp),
+	   lists:any(fun(K) ->
+			     string:find(Tp, "reach     u_seen == 1 and ((((Heat) != 0) or "
+					 "((" ++ K ++ ") != 0)) and ((Win) != 0));") =/= nomatch
+		     end, ["Kitchen", "0"]), Tp),
     E = (catch candyspeak_varp:model(F, [{reach, "Win"}, {params, fixed}])),
     expect("cycle: a reach asked is fine without a prime", element(1, E) =:= ok,
 	   E),
@@ -1207,6 +1252,160 @@ shift_ops_check(Sh) ->
 	   string:find(T, "((In) << 3)") =/= nomatch andalso
 	   maps:get(free, M) =:= ["N"] andalso
 	   element(1, R) =:= found andalso element(2, R) =:= 2, {R, T}).
+
+%% Timers in the model: a period a rule writes is a state of its own, and a
+%% running timer whose period is cut below what has passed fires in the next
+%% cycle, as the runtime does; progress(T) against N/2^k is D * elapsed
+%% against N * period, exact in both builds; an edge on a #variable is its
+%% last commit.
+timer_varp_check(Sh) ->
+    Ask = fun(Src, Goal, K) ->
+		  F = "/tmp/csp_varp_tm.csp",
+		  ok = file:write_file(F, Src),
+		  {ok, M} = candyspeak_varp:model(F, [{reach, Goal}, {params, fixed}]),
+		  candyspeak_varp:prove(M, "--property csp_varp_tm_reach", K, 30, Sh)
+	  end,
+    Cut = "#timer T 1000 = 1\n#variable Short:1 = 0\n#variable W:1 = 0\n"
+	"Short = 1 ? elapsed(T) >= 300\nT.period = 100 ? Short\nW = 1 ? Short\n",
+    R1 = Ask(Cut, "W && T", 12),
+    R2 = Ask(Cut, "W", 12),
+    expect("timer: a period cut below what has passed fires the next cycle",
+	   element(1, R1) =:= proved andalso element(1, R2) =:= found, {R1, R2}),
+    Prog = "#timer T 1000 = 1\n#variable H:1 = 0\nH = 1 ? progress(T) >= 0.5\n",
+    R3 = Ask(Prog, "progress(T) >= 0.5 && elapsed(T) < 500", 8),
+    R4 = Ask(Prog, "progress(T) >= 0.5 && elapsed(T) == 500", 8),
+    expect("timer: progress(T) >= 0.5 is elapsed(T) >= 500, exactly",
+	   element(1, R3) =:= proved andalso element(1, R4) =:= found, {R3, R4}),
+    Edge = "#variable N:8 = 0\nN = N + 1\n#variable A:1 = 0\nA = 1 ? N == 2\n"
+	"#variable Rs = 0\nRs = Rs + 1 ? rising(A)\n",
+    R5 = Ask(Edge, "Rs == 1", 8),
+    R6 = Ask(Edge, "Rs == 2", 8),
+    expect("an edge on a #variable: one rise, in the cycle that reads it",
+	   element(1, R5) =:= found andalso element(2, R5) =:= 5 andalso
+	   element(1, R6) =/= found, {R5, R6}).
+
+%% Floats are Q16.16, as the fixpoint build: a literal the runtime's own bits,
+%% a store that wraps at +-32768, trunc() toward zero, round() halves away
+%% from zero, min/max/abs/clip/sign as the runtime has them. The values are
+%% csp's, checked by hand against `csp -c N'; a reach reads the value before
+%% its cycle, so the state after step 3 is reached in cycle 4. 0.1 is
+%% 6554/65536, so three of them are 0.300018310546875, not 0.3's 19661.
+float_check(Sh) ->
+    F = "/tmp/csp_varp_float.csp",
+    ok = file:write_file(F, "#variable X float = 0.0\n#variable Y float = 0.0\n"
+			 "#variable W float = 30000.0\n#variable T = 0\n#variable R = 0\n"
+			 "#define STEP 0.1\nX = X + STEP\nY = X * 2.5 - 1.25\n"
+			 "W = W + 1000.5\nT = trunc(Y)\nR = round(Y)\n"),
+    G = "/tmp/csp_varp_float2.csp",
+    ok = file:write_file(G, "#variable N:8 = 0\n#variable K = 0\n#variable Z float = 0.0\n"
+			 "#variable M float = 0.0\n#variable A = 0\nN = N + 1\nK = K + 1\n"
+			 "Z = clip(N * 0.25 - 0.5, 0.0, 1.0)\n"
+			 "M = min(N * 1.5, 4.0) + abs(0.75 - N)\n"
+			 "A = clip(K - 3, 0, 2) + sign(0.5 - N * 0.25)\n"),
+    At = fun(File, Goal) ->
+		 {ok, M} = candyspeak_varp:model(File, [{reach, Goal}, {params, fixed}]),
+		 case candyspeak_varp:prove(M, "--property " ++ maps:get(name, M) ++
+					       "_reach", 10, 30, Sh) of
+		     {found, K, _} -> K;
+		     R -> R
+		 end
+	 end,
+    Got = [At(F, "W < 0.0"), At(F, "X > 0.5"), At(F, "T == -1"),
+	   At(F, "R == -1 && T == 0"), At(F, "X == 0.300018310546875"),
+	   At(G, "Z == 0.25"), At(G, "M == 4.25"), At(G, "A == -1")],
+    expect("floats: Q16.16 wraps, rounds and clips as csp does",
+	   Got =:= [4, 6, 3, 4, 4, 5, 4, 5], Got).
+
+%% A #field over an input buffer is its bits of the bytes, as csp_bits.h has
+%% them; csp read the frame 12 34 F0 2C as X 0x1234, Y 0x341, Z -16, W 3. An
+%% integer that meets a float past 16 bits wraps as CVTIF does: csp gave
+%% -12768.0 and -25535.75.
+field_check(Sh) ->
+    F = "/tmp/csp_varp_field.csp",
+    ok = file:write_file(F, "#buffer F:4 in can 0x10\n#field A:16 big F[0..15]\n"
+			 "#field B:12 F[4..15]\n#field S:8 integer F[16..23]\n"
+			 "#field T:3 big F[27..29]\n#variable X:16 unsigned = 0\n"
+			 "#variable Y:12 unsigned = 0\n#variable Z:8 integer = 0\n"
+			 "#variable W:3 unsigned = 0\n"
+			 "X = A ? F.rx\nY = B ? F.rx\nZ = S ? F.rx\nW = T ? F.rx\n"),
+    G = "/tmp/csp_varp_cvtif.csp",
+    ok = file:write_file(G, "#variable I:32 integer = 40000\n#variable Fv float = 0.0\n"
+			 "#variable H float = 0.0\nFv = I * 0.5\nH = I + 0.25\n"),
+    Ask = fun(File, Goal) ->
+		  {ok, M} = candyspeak_varp:model(File, [{reach, Goal}]),
+		  case candyspeak_varp:prove(M, "--property " ++ maps:get(name, M) ++
+						 "_reach", 4, 30, Sh) of
+		      {found, K, _} -> {found, K};
+		      R -> R
+		  end
+	  end,
+    Frame = "State == NORMAL && F.rx && F[0] == 0x12 && F[1] == 0x34 && "
+	"F[2] == 0xF0 && F[3] == 0x2C",
+    Got = [Ask(F, Frame ++ " && X' == 0x1234 && Y' == 0x341 && Z' == -16 && W' == 3"),
+	   Ask(F, Frame ++ " && (X' != 0x1234 || Y' != 0x341 || Z' != -16 || W' != 3)"),
+	   Ask(G, "I == 40000 && Fv' == -12768.0 && H' == -25535.75"),
+	   Ask(G, "I == 40000 && (Fv' != -12768.0 || H' != -25535.75)")],
+    expect("fields read the bits csp reads; a wide integer wraps into Q16.16",
+	   Got =:= [{found, 2}, {proved, 0}, {found, 1}, {proved, 0}], Got).
+
+%% Fault modes: X.true is the world, X what the program reads; a fault is
+%% allowed for the run and active from some step on; `faults max=K' bounds
+%% the allowed ones, and the solver's `faults K' line asks with another K.
+fault_check(Sh) ->
+    F = "/tmp/csp_varp_fault.csp",
+    ok = file:write_file(F, "#digital Enable in 2\n#analog Temp:12 in 3\n"
+			 "#digital Out out 9\nOut = Enable\n"
+			 "#annotate varp Enable stuck0=true delay=3 invert=true\n"
+			 "#annotate varp Temp stuck=4095 offset=-40 min=0 max=4000\n"
+			 "#annotate varp faults max=1\n"),
+    Ask = fun(File, Goal, Max) ->
+		  {ok, M} = candyspeak_varp:model(File, [{reach, Goal}, {params, fixed},
+							 {fault_max, Max}]),
+		  R = candyspeak_varp:prove(M, "--property " ++ maps:get(name, M) ++
+						"_reach", 8, 30, Sh),
+		  case R of
+		      {found, _, Rows} ->
+			  {found, [N || {N, 1} <- lists:last(Rows),
+					lists:suffix(".allowed", N)]};
+		      _ -> element(1, R)
+		  end
+	  end,
+    One = "Enable.true && !Enable",
+    Two = "Enable.true && !Enable && Temp == 4095 && Temp.true < 100",
+    R1 = [Ask(F, One, 0), Ask(F, Two, 1), Ask(F, Two, 2)],
+    %% either fault of Enable makes it read 0 while the world says 1: which
+    %% one the trace has is varp's choice
+    expect("faults: none breaks nothing, one fault one thing, two need two",
+	   case R1 of
+	       [proved, proved, {found, [E, "Temp.stuck.allowed"]}] ->
+		   lists:member(E, ["Enable.stuck0.allowed", "Enable.delay.allowed"]);
+	       _ -> false
+	   end, R1),
+    R2 = Ask(F, "Temp > 4000", 1),
+    expect("faults: a stuck sensor reads outside the world's range",
+	   R2 =:= {found, ["Temp.stuck.allowed"]}, R2),
+    D = "/tmp/csp_varp_delay.csp",
+    ok = file:write_file(D, "#digital B in 2\n#digital Out out 9\nOut = B\n"
+			 "#annotate varp B delay=2\n"
+			 "#annotate varp inputs \"B: events <= 0\"\n"),
+    R3 = [Ask(D, "B != B.true", 1), Ask(D, "rising(B)", 1)],
+    expect("faults: a delay of a world that does not move shows nothing",
+	   R3 =:= [proved, proved], R3),
+    Rs = csp_solve:run(F, csp_solve:parse("faults 0\nreach " ++ One ++ "\n"
+					   "faults 1\nreach " ++ One ++ "\n"), 8),
+    Got = [{K, C} || {_, K, _, C, _, _} <- Rs],
+    H = "/tmp/csp_varp_hidden.csp",
+    ok = file:write_file(H, "#digital B in 2\n#digital C in 3\n#digital Out out 9\n"
+			 "Out = B && C\n#annotate varp B hidden\n#annotate varp C stuck1\n"),
+    {ok, Mh} = candyspeak_varp:model(H, [{reach, "Out && !C.true"}]),
+    Rh = candyspeak_varp:prove(Mh, "--property csp_varp_hidden_reach", 6, 30, Sh),
+    expect("varp: a hidden name is left out of the trace; a bare key is a mode",
+	   element(1, Rh) =:= found andalso
+	   not lists:keymember("B", 1, lists:last(element(3, Rh))) andalso
+	   lists:keymember("C.true", 1, lists:last(element(3, Rh))), Rh),
+    expect("solver: `faults K' asks the lines after it with K faults",
+	   Got =:= [{"faults", ""}, {"reach", "bad"}, {"faults", ""}, {"reach", "ok"}],
+	   Rs).
 
 %% Objects are flattened: every member once per instance as `a.N', its own
 %% State, a static binding written in the instance's INIT, a timer's period
@@ -1373,7 +1572,7 @@ varp_gen_check() ->
 	    %% line of the file being translated.
 	    ok = file:write_file("/tmp/csp_varp_split/rules.csp",
 				 "#digital A in 2\n#digital B out 8\n"
-				 "B = 1 ? A == 1 && progress(T) > 3\n"),
+				 "B = 1 ? A == 1 && progress(T) > 0.3\n"),
 	    ok = file:write_file("/tmp/csp_varp_split/top.csp",
 				 "#timer T 100\n#import \"rules.csp\"\n"),
 	    {ok, IoR} = candyspeak_varp:translate("/tmp/csp_varp_split/top.csp"),
@@ -2172,8 +2371,11 @@ tab_check() ->
 	   {F1, T1, F2, T2} =:= {"demo/lock.csp", "", candid:node_file(Dev), Dev},
 	   {F1, T1, F2, T2}),
     W1 = candid_file:close(Ws, maps:get(id, L)),
-    expect("tabs: the last one is not closed",
+    expect("tabs: a close is the tab's to answer, and a tab gone is nothing",
 	   candid:tab_event("close=" ++ integer_to_list(maps:get(id, D)),
+			    Side#{ws := W1}) =:= {close, maps:get(id, D),
+						   Side#{ws := W1}} andalso
+	   candid:tab_event("close=" ++ integer_to_list(maps:get(id, L)),
 			    Side#{ws := W1}) =:= none, nomatch),
     erase(candid_target), erase(candid_target_text),
     %% connect...: the TCP addresses connected to are kept, the last first,

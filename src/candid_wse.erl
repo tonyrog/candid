@@ -14,9 +14,10 @@
 
 -export([print/3, start/2, code_view/0, chat_view/0, log_view/0, solve_view/0]).
 -export([clear/2, built/1, message/3, chooser/3, panel/3, event/2, save_file/4,
+	 ask_save/3, can_ask/2, bye/2,
 	 tabs/3]).
 -export([status/3, trace_view/3, theme/2, view_buttons/4, pane_button/4, mode/3]).
--export([paint/3, trace_clear/2, trace_column/3, plot/4]).
+-export([paint/3, follow/3, trace_clear/2, trace_column/3, plot/4]).
 -export([dock_pane/3, dock_show/3]).
 -export([u/1, btn_style/1]).                % the log's and the chat's
 
@@ -176,6 +177,31 @@ print(_Ws, _Title, _Ops) -> ok.
 
 message(Ws, Root, Str) ->
     text(Ws, Root, Str).
+
+%% A tab closing with changes not saved: save | discard | cancel, asked in
+%% the page, two questions since the browser's confirm has two answers.
+ask_save(Ws, _Bar, Label) ->
+    L = js_quote(Label),
+    F = wse:newf(Ws, "", "{ if (confirm('Save the changes to " ++ L ++
+		     " before closing it?')) return 1;"
+		     " if (confirm('Close " ++ L ++ " without saving?')) return 0;"
+		     " return -1; }"),
+    case wse:call(Ws, F, "call", [null]) of
+	{ok, 1} -> save;
+	{ok, 0} -> discard;
+	_ -> cancel
+    end.
+
+js_quote(S) -> lists:flatmap(fun($') -> "\\'"; ($\\) -> "\\\\"; (C) -> [C] end,
+			     lists:flatten(S)).
+
+%% The page said closed: it is gone, nothing can be asked in it.
+can_ask(_Ws, _Bar) -> false.
+
+%% The program ended by its last tab closed: the page says so.
+bye(Ws, Where) ->
+    Root = clear(Ws, Where),
+    text(Ws, Root, "candid closed -- reload the page to start again").
 
 %% The page under the bar. The TOP frame is where the program is: State,
 %% cycle and clock, the goal and solve, varp's answer, the values. Under it
@@ -1057,6 +1083,17 @@ paint1(Ws, {ok, {pixel, Node}}, V) ->
 paint1(Ws, {ok, {slider, _S, Out, Look}}, V) ->
     wse:set(Ws, Out, "textContent", candid_wse:u(lists:flatten(candid:eng(V, Look))));
 paint1(_Ws, _, _V) ->
+    ok.
+
+%% An input's control moved to V -- a trace's value, not the hand's
+%% (candid:follow/3). A value set is no input event: nothing goes to csp.
+follow(Ws, {ok, {slider, S, _Out, _Look}}, V) ->
+    wse:set(Ws, S, "value", n(V));
+follow(Ws, {ok, {dial, _Needle, S, _Out, _Look}}, V) ->
+    wse:set(Ws, S, "value", n(V));
+follow(Ws, {ok, {invalue, I}}, V) ->
+    wse:set(Ws, I, "value", n(V));
+follow(_Ws, _, _V) ->
     ok.
 
 label(0) -> "0";

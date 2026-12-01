@@ -545,9 +545,13 @@ why({error, {instances_not_modelled, Ms}}) ->
 why(Error) ->
     io_lib:format("not modelled: ~p", [Error]).
 
-answer(_, _K, no_transitions) ->
+answer(_, _K, {no_transitions, []}) ->
     "the model has NO transitions, so nothing can be said: every question "
 	"would come back unreachable";
+answer(_, _K, {no_transitions, Blame}) ->
+    ["the model has NO transitions: an annotation rules out every run from "
+     "the first step, so nothing can be said until it is fixed -- ",
+     lists:join("; ", Blame)];
 answer(<<"reach">>, _K, {proved, 0}) ->
     "never: no step can lead into it, whatever state came before "
 	"(proved by 0-induction -- the rules alone rule it out)";

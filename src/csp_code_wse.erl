@@ -280,6 +280,8 @@ cell("St", V, Sts, Names, Id) ->
 		     end, "</td>"];
 cell(_C, V, _Sts, _Names, Id) when is_integer(V) ->
     ["<td", Id, ">", integer_to_list(V), "</td>"];
+cell(_C, V, _Sts, _Names, Id) when is_float(V) ->             % a Q16.16
+    ["<td", Id, ">", csp_code:show(V), "</td>"];
 cell(_C, V, _Sts, _Names, Id) ->
     ["<td", Id, ">", esc(V), "</td>"].
 

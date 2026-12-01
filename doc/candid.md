@@ -301,10 +301,11 @@ been. Its `kind` says how it is drawn:
 That one hand presses one key at a time is the MODEL's to know, not the
 panel's: an assume says it to varp, as a count over the keys --
 
-    #annotate varp assume "[LTE 1](!K1, !K2, !K3, !K4)"
+    #annotate varp inputs "K1 K2 K3 K4 : low, down <= 1, events <= 1"
 
-(`!K1` because a button to ground is pressed at 0). Without it varp may press
-every key at once, and a trace that does is no run a person can make.
+(`low` because a button to ground is pressed at 0). Without it varp may press
+every key at once, and a trace that does is no run a person can make. Every
+`#annotate varp` is described in candyspeak's `doc/varp.md`.
 
 ## The bar
 
@@ -441,12 +442,23 @@ A click on a contact, or on a signal's label among the devices or its cell
 in a value table, shows it in the top frame with what it is now
 (`m0.X = 1`, `N > 2 = 0`), names as the main tab has them.
 
+### Tabs
+
+Each program open is a tab; `×` closes it. A tab with changes not saved --
+a file edited, one the chat wrote, a new one -- asks first: save it (asked
+where, when it has no name yet), close it without saving, or keep it open.
+Closing the last tab ends candid, as closing the window does, and closing
+the window asks the same about every tab not saved; a cancel keeps it open.
+In the browser the page says so and a reload starts again.
+
 ### The solver
 
 **solver** in the bar opens a pane in the dock, beside the log and the chat.
 You write what the program should do in it, a line each, and **prove** asks
 varp about every line, in order, within the bound (`k ≤ 10` by default; 1, 2,
-5, 10, 20 or 50 cycles):
+5, 10, 20 or 50 cycles) and a time for each run of varp (1 min by default; 1,
+5, 10, 20 minutes, 1 h or 24 h -- a line is a search and then a proof, so up
+to twice that):
 
     // the house at night
     assume    !(LivingWindow && FrontDoor)
@@ -462,6 +474,10 @@ varp about every line, in order, within the bound (`k ≤ 10` by default; 1, 2,
   holds is assumed for the lines after it.
 - `reach` asks for a run that gets there: "reached in cycle N" with its
   trace, or "never", proved for every run.
+- `faults K` lets the lines after it have up to K of the program's fault
+  modes allowed (`#annotate varp X stuck0 ...`, see candyspeak's
+  `doc/varp.md`). A name `X.true` in a line is what the sensor should give,
+  X what the program reads.
 
 A condition is about ONE CYCLE, and its names are what that cycle reads: a
 state or an output the value it starts with, an input the sample it takes.
@@ -482,9 +498,15 @@ read the same way. `//` starts a comment.
 
 An answer with a trace says `▸ show`: a click puts the trace in the top frame,
 with its step tool (below), cycle N its column N -- its inputs and what it
-leaves. Closing the pane takes the trace away again, and when a replay has
-run, csp is reset, its clock its own again, and running or paused as it was
-before.
+leaves. While a cycle is shown the panel's widgets show it too, a slider or a
+value field moved to the input the model chose. Closing the pane takes the
+trace away again, and when a replay has run, csp is reset, its clock its own
+again, and running or paused as it was before.
+
+The lines, the bound and the time belong to the program: another file
+opened puts its own in the pane, and the ones written go back with it. The
+last twenty files' are kept with the panel's settings (`settings.config`,
+`solver`), so they are there the next time too.
 
 How it is answered: the program is translated by `candyspeak_varp`, the line
 as its `reach` (an invariant as its negation), and `varp bmc` searches --
@@ -513,7 +535,9 @@ and each timer `T` two: whether it runs (`T`) and how long it has (`T ms`).
 `timeout(T)`, `T.fired`, `T` and `elapsed(T)` are read from them, `T = 1`
 starts it over and `T = 0` stops it, as in the runtime. A timer declared `= 1`
 runs from the setup, before `INIT`. A timer whose period is not a number (a
-`#param` counts, at its declared value) is not modelled.
+`#param` counts, at its declared value) is not modelled. A period a rule
+writes is modelled, and so is `progress(T)` against a constant like 0.5. What
+the model does with each construct is in candyspeak's `doc/varp.md`.
 
 **▲ ▼** walk the trace one cycle at a time, without touching csp. A line
 says what the cycle is: `step 4 -> 5: +15 ms ErrUsb=1 CanFrame frame =>

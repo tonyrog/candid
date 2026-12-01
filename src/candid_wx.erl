@@ -28,12 +28,14 @@
 -export([start/0, start/1, start0/0, code_view/0, chat_view/0, log_view/0,
 	 solve_view/0]).
 -export([clear/2, built/1, message/3, chooser/3, panel/3, event/2, open_file/2,
+	 ask_save/3, can_ask/2, bye/2,
 	 save_file/4, tabs/3, connect/2]).
 -export([print/3, status/3, trace_view/3, theme/2, view_buttons/4, pane_button/4, mode/3]).
 -export([tc/3, paper/2, is_light/1, theme_hook/3]).
 -export([rich/3, rich_add/4, rich_trim/3, rich_clear/2]).
--export([btn/4, btn_on/3, btn_enable/3, btn_label/3, btn_group/3, menu_btn/5]).
--export([paint/3, trace_clear/2, trace_column/3, plot/4]).
+-export([btn/4, btn_on/3, btn_enable/3, btn_label/3, btn_group/3, menu_btn/5,
+	 menu_set/3]).
+-export([paint/3, follow/3, trace_clear/2, trace_column/3, plot/4]).
 -export([fg/3, bg/3, tc/2]).
 -export([colour/1, mix/3, font/1, label/2, relayout_up/1, canvas/4, redraw/3, register/3, register/4,
 	 forget/2, lookup/2, frame_box/2, text/4]).
@@ -326,6 +328,28 @@ open_file(#{frame := F}, Dir) ->
 	end,
     wxFileDialog:destroy(D),
     R.
+
+%% A tab closing with changes not saved: save | discard | cancel.
+ask_save(#{frame := F}, _Bar, Label) ->
+    D = wxMessageDialog:new(F, "Save the changes to " ++ Label ++ "?\n\n"
+			    "Yes saves it and closes, No closes it without "
+			    "saving, Cancel keeps it open.",
+			    [{caption, "close " ++ Label},
+			     {style, ?wxYES_NO bor ?wxCANCEL bor ?wxICON_QUESTION}]),
+    R = case wxMessageDialog:showModal(D) of
+	    ?wxID_YES -> save;
+	    ?wxID_NO -> discard;
+	    _ -> cancel
+	end,
+    wxMessageDialog:destroy(D),
+    R.
+
+%% The window closing: it is still there to ask in.
+can_ask(_H, _Bar) -> true.
+
+%% The program ends by its last tab closed: the window goes with the
+%% process that owns it (start/1).
+bye(_H, _Frame) -> ok.
 
 %% The same for saving, Name offered: {ok, Path} or cancel.
 %% Where to run, asked: what there is to connect to, a line each -- our own
@@ -991,6 +1015,17 @@ paint1(_H, {ok, {slider, _S, Out, Look}}, V) ->
 paint1(_H, _, _V) ->
     ok.
 
+%% An input's control moved to V -- a trace's value, not the hand's
+%% (candid:follow/3). Set from here, none of them says anything to csp.
+follow(_H, {ok, {slider, S, _Out, _Look}}, V) ->
+    wxSlider:setValue(S, V);
+follow(_H, {ok, {dial, _Face, S, _Out, _Look}}, V) ->
+    wxSlider:setValue(S, V);
+follow(_H, {ok, {invalue, I}}, V) ->
+    wxTextCtrl:changeValue(I, integer_to_list(V));
+follow(_H, _, _V) ->
+    ok.
+
 %%% ------------------------------------------------------------ helpers
 
 text(H, Parent, Str, Col) ->
@@ -1127,7 +1162,7 @@ btn_set(H = #{ids := Ids}, W, Kv) ->
 %% the flat look of the bar, where a wxChoice is the desktop's own. Pick(I)
 %% with I from 1.
 menu_btn(H, Parent, Labels, Ix0, Pick) ->
-    Mark = fun(I) -> lists:nth(I, Labels) ++ " \x{25BE}" end,
+    Mark = fun(I) -> menu_mark(lists:nth(I, Labels)) end,
     W = btn(H, Parent, Mark(Ix0 + 1), #{}),
     %% as wide as its widest choice, so picking one does not move the bar
     MinW = lists:max([element(1, wxWindow:getTextExtent(W, Mark(I))) + 18
@@ -1160,6 +1195,11 @@ menu_btn(H, Parent, Labels, Ix0, Pick) ->
 	   end,
     wxWindow:connect(W, left_down, [{callback, Show}]),
     W.
+
+menu_mark(Label) -> Label ++ " \x{25BE}".
+
+%% The choice shown on a menu button, set by the program: one of its labels.
+menu_set(H, W, Label) -> btn_label(H, W, menu_mark(Label)).
 
 %% A toggle's state: lit, or not.
 btn_on(H, W, On) ->

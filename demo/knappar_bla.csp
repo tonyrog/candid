@@ -21,7 +21,7 @@
 #annotate panel Red    color=red
 #annotate panel Yellow color=yellow
 #annotate panel Green  color=green
-#annotate varp inputs "B1 B2 B3: low, down <= 1, events <= 1"
+#annotate varp inputs "B1 B2 B3: down <= 1, events <= 1"
 
 F1 = 1 ? B1 || B2 || B3
 F2 = 1 ? B1 + B2 + B3 == 1

@@ -1,4 +1,4 @@
-// Kodlås: en 4x4-knappsats, 16 knappar mot GND (pullup: nedtryckt = 0).
+// Kodlås: en 4x4-knappsats, 16 knappar.
 //
 // Varje tryck skiftar in tangentens ASCII i Code, så Code håller de fyra
 // senaste tangenterna: "158#" är 0x31353823. Stämmer de med Secret öppnar
@@ -10,22 +10,22 @@
 //   7 8 9 C
 //   * 0 # D
 
-#digital K1 in pullup 22
-#digital K2 in pullup 23
-#digital K3 in pullup 24
-#digital KA in pullup 25
-#digital K4 in pullup 26
-#digital K5 in pullup 27
-#digital K6 in pullup 28
-#digital KB in pullup 29
-#digital K7 in pullup 30
-#digital K8 in pullup 31
-#digital K9 in pullup 32
-#digital KC in pullup 33
-#digital KS in pullup 34
-#digital K0 in pullup 35
-#digital KH in pullup 36
-#digital KD in pullup 37
+#digital K1 in pulldown 22
+#digital K2 in pulldown 23
+#digital K3 in pulldown 24
+#digital KA in pulldown 25
+#digital K4 in pulldown 26
+#digital K5 in pulldown 27
+#digital K6 in pulldown 28
+#digital KB in pulldown 29
+#digital K7 in pulldown 30
+#digital K8 in pulldown 31
+#digital K9 in pulldown 32
+#digital KC in pulldown 33
+#digital KS in pulldown 34
+#digital K0 in pulldown 35
+#digital KH in pulldown 36
+#digital KD in pulldown 37
 #analog  Lock:8 out pwm 10            // 128 = 50 %
 
 #param    Secret:32 = 0x31353823      // "158#", ändras utan omflashning
@@ -49,29 +49,30 @@
 #annotate panel KD kind=push group=pad label="D"
 #annotate panel pad kind=keypad layout="4x4" buttons="K1,K2,K3,KA,K4,K5,K6,KB,K7,K8,K9,KC,KS,K0,KH,KD"
 #annotate panel Lock label="lås"
-#annotate varp assume "[LTE 1](!K1, !K2, !K3, !KA, !K4, !K5, !K6, !KB, !K7, !K8, !K9, !KC, !KS, !K0, !KH, !KD)"
 
-Code = (Code << 8) | 0x31 ? falling(K1)   // 1
-Code = (Code << 8) | 0x32 ? falling(K2)   // 2
-Code = (Code << 8) | 0x33 ? falling(K3)   // 3
-Code = (Code << 8) | 0x41 ? falling(KA)   // A
-Code = (Code << 8) | 0x34 ? falling(K4)   // 4
-Code = (Code << 8) | 0x35 ? falling(K5)   // 5
-Code = (Code << 8) | 0x36 ? falling(K6)   // 6
-Code = (Code << 8) | 0x42 ? falling(KB)   // B
-Code = (Code << 8) | 0x37 ? falling(K7)   // 7
-Code = (Code << 8) | 0x38 ? falling(K8)   // 8
-Code = (Code << 8) | 0x39 ? falling(K9)   // 9
-Code = (Code << 8) | 0x43 ? falling(KC)   // C
-Code = (Code << 8) | 0x2A ? falling(KS)   // *
-Code = (Code << 8) | 0x30 ? falling(K0)   // 0
-Code = (Code << 8) | 0x23 ? falling(KH)   // #
-Code = (Code << 8) | 0x44 ? falling(KD)   // D
+#annotate varp inputs "K1 K2 K3 KA K4 K5 K6 KB K7 K8 K9 KC KS K0 KH KD : down <= 1, events <= 1"
+
+Code = (Code << 8) | 0x31 ? rising(K1)   // 1
+Code = (Code << 8) | 0x32 ? rising(K2)   // 2
+Code = (Code << 8) | 0x33 ? rising(K3)   // 3
+Code = (Code << 8) | 0x41 ? rising(KA)   // A
+Code = (Code << 8) | 0x34 ? rising(K4)   // 4
+Code = (Code << 8) | 0x35 ? rising(K5)   // 5
+Code = (Code << 8) | 0x36 ? rising(K6)   // 6
+Code = (Code << 8) | 0x42 ? rising(KB)   // B
+Code = (Code << 8) | 0x37 ? rising(K7)   // 7
+Code = (Code << 8) | 0x38 ? rising(K8)   // 8
+Code = (Code << 8) | 0x39 ? rising(K9)   // 9
+Code = (Code << 8) | 0x43 ? rising(KC)   // C
+Code = (Code << 8) | 0x2A ? rising(KS)   // *
+Code = (Code << 8) | 0x30 ? rising(K0)   // 0
+Code = (Code << 8) | 0x23 ? rising(KH)   // #
+Code = (Code << 8) | 0x44 ? rising(KD)   // D
 
 // Öppna: Code töms så att samma kod inte ligger kvar.
 Lock = 128 ? Code == Secret
 Code = 0   ? Code == Secret
 
 // Stäng med #. Står efter #-regeln ovan, så den vinner och Code blir 0.
-Lock = 0   ? Lock == 128 && falling(KH)
-Code = 0   ? Lock == 128 && falling(KH)
+Lock = 0   ? Lock == 128 && rising(KH)
+Code = 0   ? Lock == 128 && rising(KH)
