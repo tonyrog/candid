@@ -1255,8 +1255,8 @@ build(U, Where, Root, File, Widgets0, Ast, Side = #{chat := Chat, log := Log}) -
     Code = csp_code:new(code_ui(U), maps:get(code, P), {Src, File}, colours(),
 			#{float => float_format(Shown), off => offs(Shown),
 			  access => access(Shown),
-			  %% the ladder is the editor where the renderer has it
-			  editor => element(1, U) =:= candid_wx,
+			  %% the ladder is the editor, on the desktop and in a browser
+			  editor => true,
 			  edit_at => maps:get(edit_at, Side, none)}),
     csp_solve:file(maps:get(solve, Side, undefined), File),
     {ok, Link} = csp_link:open(target(), csp_exe(), [File]),

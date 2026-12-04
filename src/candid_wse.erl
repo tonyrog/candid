@@ -241,10 +241,35 @@ panel(Ws, Root, #{rows := Rows, pixels := Pixels, plots := Plots0,
 %% (sel), the bar's (run) and the code view's (code); any other is a widget.
 event(#{sel := Id}, {notify, Id, _Local, File}) -> {pick, File};
 event(#{run := Id}, {notify, Id, _Local, Tag})  -> {bar, Tag};
+event(#{code := Id}, {notify, Id, _Local, "key=" ++ Name}) -> key(Name);
 event(#{code := Id}, {notify, Id, _Local, Tag}) -> {code, Tag};
 event(_Ids, {notify, _Id, _Local, Data})        -> {widget, Data};
 event(_Ids, {closed, _})                        -> closed;
 event(_Ids, _Msg)                               -> none.
+
+%% A key in the code view, by its name (csp_code_wse), read by the key
+%% table as the desktop reads it (csp_code_wx). The first keys of a
+%% sequence (C-x C-s) wait in the panel process's dictionary: event/2 runs
+%% there, one key after the other.
+key(Name0) ->
+    Name = try unicode:characters_to_list(list_to_binary(Name0)) of
+               L when is_list(L) -> L;
+               _ -> Name0
+           catch _:_ -> Name0
+           end,
+    P = case erase(code_pending) of
+            undefined -> [];
+            P0 -> P0
+        end,
+    case caned_keys:feed(Name, P, caned_keys:settings()) of
+        {command, none} when P =:= [] -> none;
+        {command, none} -> {code, {key, {msg, ""}}};
+        {command, Cmd} -> {code, {key, Cmd}};
+        {prefix, P1} ->
+            put(code_pending, P1),
+            {code, {key, {msg, lists:flatten(lists:join(" ", P1)) ++ "-"}}};
+        {undefined, Seq} -> {code, {key, {msg, Seq ++ " is undefined"}}}
+    end.
 
 %%% ------------------------------------------------------------ what changes
 

@@ -98,6 +98,7 @@
 -define(HELP, "←→ contact  ↑↓ rung  ⏎ write  & series  | parallel  "
 	"! not  x out  o new  # line  / comment  D out  - off/on  ⌥↑↓ move  u undo  s save  q quit").
 -define(PATCH_ONLY, "patch: only rules added at the end, and rules off and on").
+-define(VIEW_ONLY, "read only: a module from another file").
 
 open(File) -> open(File, edit).
 
@@ -109,7 +110,7 @@ open(File, Access) ->
 
 new(D, File) -> new(D, File, edit).
 
-%% Access: edit | patch.
+%% Access: edit | patch | view.
 new(D, File, Access) ->
     S = #{doc => D, file => File, ln => 0, cur => [], mode => normal, access => Access,
 	  undo => [], redo => [], msg => "", top => 1, sel => none, clip => none},
@@ -282,6 +283,11 @@ key(K, S = #{access := patch}) ->
 	true -> key1(K, S);
 	false -> {ok, S#{msg := ?PATCH_ONLY}}
     end;
+key(K, S = #{access := view}) ->
+    case view_ok(K) of
+	true -> key1(K, S);
+	false -> {ok, S#{msg := ?VIEW_ONLY}}
+    end;
 key(K, S) -> key1(K, S).
 
 %% The rule's handle: the whole rule selected; switched off or on.
@@ -359,6 +365,16 @@ key1(K, S = #{sel := {_, _}, clip := C}) when K =:= del; K =:= $x ->
     {ok, S1} = key1(cut, S),
     {ok, S1#{clip := C}};
 key1(K, S) -> key2(K, S).
+
+%% Read only: moving about, selecting, copying, an object opened or closed.
+view_ok(K) when K =:= left; K =:= right; K =:= up; K =:= down;
+                K =:= shift_left; K =:= shift_right; K =:= page_up;
+                K =:= page_down; K =:= doc_start; K =:= doc_end;
+                K =:= rung_start; K =:= rung_end; K =:= tab; K =:= shift_tab;
+                K =:= esc; K =:= copy; K =:= $\s -> true;
+view_ok({click, _, P}) -> P =/= add andalso P =/= check;
+view_ok({select, _, _}) -> true;
+view_ok(_) -> false.
 
 %% In patch mode: what was there is only switched off and on.
 patch_ok(K, S = #{doc := D, ln := Ln}) ->
@@ -1255,9 +1271,16 @@ screen(S0, Rows, Cols) ->
 %% The whole document's rows, unlit, the status line last: for a host that
 %% scrolls them itself (candid's canvas) and lights them as often as what
 %% holds changes (light/2) -- the layout only when the editor's state does.
+all(S = #{access := view}) ->
+    {Body, _} = body(S),
+    [[C || C <- R, not is_add(C)] || R <- Body] ++ [status(S)];
 all(S) ->
     {Body, _} = body(S),
     Body ++ [status(S)].
+
+%% The ` +' that adds a field: not where nothing is written.
+is_add({{add, _}, _}) -> true;
+is_add(_) -> false.
 
 %% Rows lit by the state's `lights' (see LIGHTS above); as they are without.
 light(Rows, #{lights := Lt} = S) ->

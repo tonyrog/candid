@@ -434,8 +434,11 @@ look_check() ->
     P = track_panel(spawn(fun() -> candid:run(fake_ws, "panel", Tmp) end)),
     timer:sleep(?SETTLE),
     C = calls(),
-    expect("a hidden widget gets no row",
-	   [X || X <- C, string:find(X, "Gone") =/= nomatch] =:= [], ok),
+    %% The code view's canvas draws the program, its #analog Gone with it;
+    %% the panel is the rest.
+    Pc = [X || X <- C, string:find(X, "Gone") =/= nomatch,
+	       string:find(X, "\"canvas\"") =:= nomatch],
+    expect("a hidden widget gets no row", Pc =:= [], Pc),
     expect("the label is what the row says",
 	   [X || X <- C, string:find(X, "createTextNode K") =/= nomatch] =/= [],
 	   [X || X <- C, string:find(X, "createTextNode") =/= nomatch]),
@@ -2809,12 +2812,58 @@ lights_check() ->
     expect("an object's line opened by its arrow: its module's rungs under it, lit for it",
            [H || H = {_, _, _, _, {in, "c1", 3}, _} <- maps:get(ehits, Vo2)] =/= [] andalso
            {Lo({in, "c0", 3}, {contact, N3}), Lo({in, "c1", 3}, {contact, N3})} =:= {true, false},
-           maps:get(ehits, Vo2)).
+           maps:get(ehits, Vo2)),
+    %% A module an #import brought: its tab shows it in its own file, read
+    %% only, and lit over the object's values; main's editor is kept.
+    Fl = "/tmp/csp_tab_lib.csp",
+    Fi = "/tmp/csp_tab_imp.csp",
+    ok = file:write_file(Fl, "#module Cnt\n#variable N = 0\nN = N + 1 ? N < 3\n#end\n"),
+    ok = file:write_file(Fi, "#variable G = 0\n#import \"csp_tab_lib.csp\"\n"
+                         "G = 1 ? G < 9\n#Cnt c0\n#Cnt c1\n"),
+    {ok, Ai} = candyspeak:parse(Fi, [sources]),
+    Vi = csp_code:control(
+           csp_code:refresh(csp_code:new({?MODULE, ui}, where, {Ai, Fi}, #{}, #{editor => true}),
+                            #{"G" => 4, "c0.N" => 1, "c1.N" => 5, "State" => 1}),
+           "ladder"),
+    Vi1 = csp_code:control(Vi, "tab=2"),
+    #{ed := Ei1} = Vi1,
+    Vi2 = csp_code:control(Vi1, {keys, [$x]}),
+    Vi3 = csp_code:control(Vi2, "tab=0"),
+    expect("an imported module's tab: its own file, read only, lit for its object; "
+           "main's editor back on main's tab",
+           {maps:get(file, Ei1), maps:get(access, Ei1), maps:get(scope, Ei1),
+            (csp_code:lights(Vi1))(3, {contact, N3}),
+            maps:get(msg, maps:get(ed, Vi2)) =/= "",
+            caned_doc:text(maps:get(doc, maps:get(ed, Vi2))) =:= caned_doc:text(maps:get(doc, Ei1)),
+            maps:get(file, maps:get(ed, Vi3)), maps:get(scope, maps:get(ed, Vi3))}
+           =:= {Fl, view, {module, "Cnt"}, false, true, true, Fi, all},
+           {maps:get(file, Ei1), maps:get(access, Ei1), maps:get(scope, Ei1),
+            (csp_code:lights(Vi1))(3, {contact, N3}), maps:get(msg, maps:get(ed, Vi2))}),
+    %% An object's own state machine is among its values, by the state's name.
+    Fs = "/tmp/csp_tab_state.csp",
+    ok = file:write_file(Fs, "#module M\n#variable V = 0\n#states s1 s2\n"
+                         "#in INIT\nState = s1\n#end\n#end\n#M m1\n#M m2\n"),
+    {ok, As} = candyspeak:parse(Fs, [sources]),
+    Vs0 = csp_code:new({?MODULE, ui}, where, {As, Fs}, #{}, #{}),
+    _ = csp_code:refresh(csp_code:control(csp_code:control(Vs0, "ladder"), "tab=2"),
+                         #{"State" => 1, "m1.State" => 3, "m2.State" => 4,
+                           "m1.V" => 0, "m2.V" => 0}),
+    Pt = get(painted),
+    expect("an object's State in its tab, by name",
+           lists:member({"v_State", "s2"}, Pt) orelse
+           string:str(lists:flatten(io_lib:format("~p", [Pt])), "\"v_State\",\"s2\"") > 0, Pt),
+    %% The browser's keys, by name through the key table, as the desktop's.
+    Ki = #{code => 7},
+    Kn = fun(N) -> candid_wse:event(Ki, {notify, 7, x, "key=" ++ N}) end,
+    Ks = [Kn("left"), Kn("S-tab"), Kn("a"), Kn("C-z"), Kn("C-q")],
+    expect("the browser's keys: a name to caned's command",
+           Ks =:= [{code, {key, left}}, {code, {key, shift_tab}}, {code, {key, $a}},
+                   {code, {key, $u}}, none], Ks).
 
 %% The code view's renderer, for csp_code:new/4 in a test: nothing drawn.
 new(ui, where, _Tabs, _Spec) -> #{event => code}.
 metrics(ui, _H) -> #{cw => 8, ch => 16}.
-paint(ui, _H, _Cs, _Ts) -> ok.
+paint(ui, _H, _Cs, Ts) -> put(painted, Ts), ok.     % the texts, for a test
 answer(ui, _H, _Cls, _Text, _Trace) -> ok.
 shown(ui, _H, _On) -> ok.
 rungs(ui, _H, _Mode, _I, _Tab, _Size) -> ok.

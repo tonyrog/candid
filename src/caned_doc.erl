@@ -57,7 +57,11 @@
 %% {ok, Doc} | {error, {Line, Message}}.
 load(File) ->
     case file:read_file(File) of
-	{ok, Bin} -> from_text(unicode:characters_to_list(Bin), File);
+	%% UTF-8, or else latin-1: a file in neither still opens
+	{ok, Bin} -> from_text(case unicode:characters_to_list(Bin) of
+				   L when is_list(L) -> L;
+				   _ -> binary_to_list(Bin)
+			       end, File);
 	{error, Why} -> {error, {0, file:format_error(Why)}}
     end.
 

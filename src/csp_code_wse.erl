@@ -29,7 +29,13 @@ css(C) ->
     Col = fun(K) -> maps:get(K, C) end,
     lists:flatten(
       [".cv{font:13px monospace;color:#bbb}"
-       ".cv .bar button{font:12px monospace;padding:2px 8px;margin:0 4px 8px 0;"
+       %% The head stays over the rungs while they scroll.
+       ".cv .hd{position:sticky;top:0;z-index:1;background:#121212;"
+       "  padding:2px 0 0 0}"
+       ".cv .st{color:#c8c8c8;white-space:pre;margin-bottom:4px;"
+       "  overflow:hidden;text-overflow:ellipsis}"
+       ".cv .bar{display:flex;flex-wrap:wrap}"
+       ".cv .bar button{font:12px monospace;padding:2px 8px;margin:0 4px 6px 0;"
        "  border:1px solid #555;background:#333;color:#ccc}"
        ".cv .bar button.sel{background:#3af;color:#111;font-weight:bold}"
        %% A table: the cells share their borders, one line between two.
@@ -63,12 +69,14 @@ css(C) ->
 
 %%% ----------------------------------------------------------------- view
 
-%% The view, hidden, with its tab buttons; what was clicked in the top
-%% frame's row, and a trace from the solver and the program's own values
-%% below it. Where is what the panel made for it (candid_wse:panel/3); Spec:
-%% the colours. Back: the handles, the event id among them -- what the
-%% browser sends on it is `tab=I', `xy=X,Y' and the trace's
-%% buttons.
+%% The view, hidden, with its head -- the editor's status line and the tab
+%% buttons, which stay over the rungs while they are scrolled -- an object's
+%% values, and the canvas; what was clicked in the top frame's row, a trace
+%% from the solver and the program's own values below it. Where is what the
+%% panel made for it (candid_wse:panel/3); Spec: the colours. Back: the
+%% handles, the event id among them -- what the browser sends on it is
+%% `tab=I', the editor's `xy=X,Y', `dxy=X,Y', `sel=X0,Y0,X1,Y1',
+%% `focus=on|off', `page=N' and `key=Name', and the trace's buttons.
 new(Ws, Where, Tabs, #{colours := Colours}) ->
     #{code := Parent, top := Top} = Where,
     Style = wse:createElement(Ws, "style"),
@@ -81,6 +89,12 @@ new(Ws, Where, Tabs, #{colours := Colours}) ->
 	     end,
     Box = wse:createElement(Ws, "div"),
     wse:setStyle(Ws, Box, "display:none"),
+    Head = wse:createElement(Ws, "div"),
+    wse:set(Ws, Head, "className", "hd"),
+    Status = wse:createElement(Ws, "div"),
+    wse:set(Ws, Status, "className", "st"),
+    wse:set(Ws, Status, "textContent", candid_wse:u("\x{00A0}")),
+    wse:appendChild(Ws, Head, Status),
     Bar = wse:createElement(Ws, "div"),
     wse:set(Ws, Bar, "className", "bar"),
     Btns = case Tabs of
@@ -95,9 +109,10 @@ new(Ws, Where, Tabs, #{colours := Colours}) ->
 			B
 		    end || {I, #{name := Name}} <- enum(Tabs)]
 	   end,
+    wse:appendChild(Ws, Head, Bar),
     Body = wse:createElement(Ws, "div"),
     Canvas = wse:createElement(Ws, "canvas"),
-    wse:appendChild(Ws, Box, Bar),
+    wse:appendChild(Ws, Box, Head),
     wse:appendChild(Ws, Box, Body),
     wse:appendChild(Ws, Box, Canvas),
     wse:appendChild(Ws, Parent, Box),
@@ -116,37 +131,131 @@ new(Ws, Where, Tabs, #{colours := Colours}) ->
 		     "  for (var i = 0; i < b.length; i += 2) {"
 		     "    var e = document.getElementById(b[i]);"
 		     "    if (e) e.textContent = b[i+1]; } }"),
-    %% The rungs: csp_ladder's ops, drawn as they come. A click goes back as
-    %% `xy=X,Y', and csp_code says what is there.
-    Draw = wse:newf(Ws, "c,w,h,ops",
-		    "{ var r = window.devicePixelRatio || 1;"
-		    "  if (w >= 0) { c.width = w * r; c.height = h * r;"
-		    "    c.style.width = w + 'px'; c.style.height = h + 'px';"
-		    "    c.onclick = function(e) {"
-		    "      var b = c.getBoundingClientRect();"
-		    "      Wse.notify(" ++ integer_to_list(Ev) ++ ", 'xy=' +"
-		    "        Math.round(e.clientX - b.left) + ',' +"
-		    "        Math.round(e.clientY - b.top)); }; }"
-		    "  var x = c.getContext('2d');"
-		    "  x.setTransform(r, 0, 0, r, 0, 0);"
-		    "  x.clearRect(0, 0, c.width, c.height);"
-		    "  x.font = '" ++ ?FONT ++ "'; x.textBaseline = 'top';"
-		    "  JSON.parse(ops).forEach(function(o) {"
-		    "    x.setLineDash(o[o.length - 1] ? [3, 3] : []);"
-		    "    if (o[0] == 'r') {"
-		    "      x.beginPath(); x.roundRect(o[1], o[2], o[3], o[4], o[5]);"
-		    "      if (o[6]) { x.fillStyle = o[6]; x.fill(); }"
-		    "      if (o[7]) { x.lineWidth = 1; x.strokeStyle = o[7];"
-		    "                  x.stroke(); } }"
-		    "    else if (o[0] == 'l') {"
-		    "      x.beginPath(); x.moveTo(o[1], o[2]); x.lineTo(o[3], o[4]);"
-		    "      x.lineWidth = o[6]; x.strokeStyle = o[5]; x.stroke(); }"
-		    "    else {"
-		    "      x.font = (o[5] ? 'bold ' : '') + '" ++ ?FONT ++ "';"
-		    "      x.fillStyle = o[4]; x.fillText(o[3], o[1], o[2]); } }); }"),
-    #{box => Box, body => Body, canvas => Canvas, draw => Draw,
-      tab_buttons => Btns, event => Ev, paint => Paint,
+    %% The canvas: its picture, the mouse, the keys and the zoom (js/0).
+    Setup = wse:newf(Ws, "c,right,head,ev", js()),
+    wse:cast(Ws, Setup, "call", [null, Canvas, Parent, Head, Ev]),
+    Draw = wse:newf(Ws, "c,w,h,ops", "{ CspCode.draw(c, w, h, ops); }"),
+    See = wse:newf(Ws, "c,y0,y1", "{ CspCode.see(c, y0, y1); }"),
+    #{box => Box, body => Body, canvas => Canvas, draw => Draw, see => See,
+      status => Status, tab_buttons => Btns, event => Ev, paint => Paint,
       res => Res}.
+
+%%% ------------------------------------------------------------- the canvas
+%%%
+%%% As the desktop's (csp_code_wx). csp_code lays out and hit-tests at 100 %;
+%%% the canvas is drawn ZOOMED, and a click is scaled back. Ctrl + wheel, or
+%%% ctrl + up/down once the canvas has the focus (a click gives it), zooms
+%%% at the mouse: the point under it stays there. Ctrl + 0 is 100 % again.
+%%%
+%%% A KEY goes as its name, as caned_keys names a wx key ("left", "C-x",
+%%% "S-tab", "å"); candid_wse reads it by the key table. Before a page up or
+%%% down, how many rows a page is. A key the editor takes is not the
+%%% browser's: Tab does not leave the canvas, C-s does not save the page.
+js() ->
+    "{ if (!window.CspCode) window.CspCode = {"
+    "  zooms: [2.0, 1.0, 0.75, 0.5, 0.25],"
+    "  special: {ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up',"
+    "    ArrowDown:'down', Enter:'return', Escape:'escape',"
+    "    Backspace:'backspace', Delete:'delete', Insert:'insert', Tab:'tab',"
+    "    PageUp:'pgup', PageDown:'pgdn', Home:'home', End:'end', F1:'f1'},"
+    "  name: function(e) {"
+    "    var g = e.getModifierState && e.getModifierState('AltGraph');"
+    "    var c = e.ctrlKey && !g, m = e.altKey && !g;"
+    "    var n = this.special[e.key];"
+    "    if (n) return (c ? 'C-' : '') + (m ? 'M-' : '') +"
+    "      (e.shiftKey ? 'S-' : '') + n;"
+    "    if (Array.from(e.key).length != 1) return null;"
+    "    if (c) return 'C-' + e.key.toLowerCase();"
+    "    return (m ? 'M-' : '') + e.key; },"
+    "  draw: function(c, w, h, ops) {"
+    "    if (w >= 0) { c._w = w; c._h = h; }"
+    "    c._ops = JSON.parse(ops); this.paint(c); },"
+    "  paint: function(c) {"
+    "    var r = window.devicePixelRatio || 1, z = c._z;"
+    "    c.width = Math.round(c._w * z * r); c.height = Math.round(c._h * z * r);"
+    "    c.style.width = Math.round(c._w * z) + 'px';"
+    "    c.style.height = Math.round(c._h * z) + 'px';"
+    "    var x = c.getContext('2d');"
+    "    x.setTransform(r * z, 0, 0, r * z, 0, 0);"
+    "    x.clearRect(0, 0, c._w, c._h); x.textBaseline = 'top';"
+    "    c._ops.forEach(function(o) {"
+    "      x.setLineDash(o[o.length - 1] ? [3, 3] : []);"
+    "      if (o[0] == 'r') {"
+    "        x.beginPath(); x.roundRect(o[1], o[2], o[3], o[4], o[5]);"
+    "        if (o[6]) { x.fillStyle = o[6]; x.fill(); }"
+    "        if (o[7]) { x.lineWidth = 1; x.strokeStyle = o[7]; x.stroke(); } }"
+    "      else if (o[0] == 'l') {"
+    "        x.beginPath(); x.moveTo(o[1], o[2]); x.lineTo(o[3], o[4]);"
+    "        x.lineWidth = o[6]; x.strokeStyle = o[5]; x.stroke(); }"
+    "      else {"
+    "        x.font = (o[5] ? 'bold ' : '') + '" ?FONT "';"
+    "        x.fillStyle = o[4]; x.fillText(o[3], o[1], o[2]); } }); },"
+    "  at: function(c, e) {"
+    "    var b = c.getBoundingClientRect();"
+    "    return [Math.floor((e.clientX - b.left) / c._z),"
+    "            Math.floor((e.clientY - b.top) / c._z)]; },"
+    "  zoom: function(c, z1, cx, cy) {"
+    "    var right = c._right, b = c.getBoundingClientRect(), z0 = c._z;"
+    "    if (cx === undefined) {"
+    "      var rb = right.getBoundingClientRect();"
+    "      cx = rb.left + rb.width / 2; cy = rb.top + rb.height / 2; }"
+    "    var px = (cx - b.left) / z0, py = (cy - b.top) / z0;"
+    "    c._z = z1; this.paint(c);"
+    "    var b1 = c.getBoundingClientRect();"
+    "    if (right.scrollLeft > 0) right.scrollLeft += b1.left + px * z1 - cx;"
+    "    right.scrollTop += b1.top + py * z1 - cy; },"
+    "  step: function(z, up) {"
+    "    var zs = this.zooms;"
+    "    if (up) { var u = zs.filter(function(x) { return x > z; });"
+    "      return u.length ? u[u.length - 1] : z; }"
+    "    var d = zs.filter(function(x) { return x < z; });"
+    "    return d.length ? d[0] : z; },"
+    "  see: function(c, y0, y1) {"
+    "    var right = c._right, z = c._z, hd = c._head.offsetHeight;"
+    "    var top = c.getBoundingClientRect().top -"
+    "      right.getBoundingClientRect().top + right.scrollTop;"
+    "    var a = top + y0 * z - 30, b = top + y1 * z + 30;"
+    "    if (a < right.scrollTop + hd) right.scrollTop = a - hd;"
+    "    else if (b > right.scrollTop + right.clientHeight)"
+    "      right.scrollTop = b - right.clientHeight; } };"
+    "  var K = window.CspCode, say = function(t) { Wse.notify(ev, t); };"
+    "  c._z = 1.0; c._w = 0; c._h = 0; c._ops = [];"
+    "  c._right = right; c._head = head; c.tabIndex = 0;"
+    "  c.style.outline = 'none';"
+    "  c.addEventListener('mousedown', function(e) {"
+    "    if (e.button != 0) return;"
+    "    e.preventDefault(); c.focus();"
+    "    var p = K.at(c, e); c._press = [e.clientX, e.clientY, p];"
+    "    say('xy=' + p[0] + ',' + p[1]); });"
+    "  c.addEventListener('mouseup', function(e) {"
+    "    var q = c._press; c._press = null;"
+    "    if (!q || (Math.abs(e.clientX - q[0]) <= 4 &&"
+    "               Math.abs(e.clientY - q[1]) <= 4)) return;"
+    "    var p = K.at(c, e);"
+    "    say('sel=' + q[2][0] + ',' + q[2][1] + ',' + p[0] + ',' + p[1]); });"
+    "  c.addEventListener('dblclick', function(e) {"
+    "    var p = K.at(c, e); say('dxy=' + p[0] + ',' + p[1]); });"
+    "  c.addEventListener('focus', function() { say('focus=on'); });"
+    "  c.addEventListener('blur', function() { say('focus=off'); });"
+    "  c.addEventListener('wheel', function(e) {"
+    "    if (!e.ctrlKey || e.deltaY == 0) return;"
+    "    e.preventDefault();"
+    "    K.zoom(c, K.step(c._z, e.deltaY < 0), e.clientX, e.clientY); },"
+    "    {passive: false});"
+    "  c.addEventListener('keydown', function(e) {"
+    "    var g = e.getModifierState && e.getModifierState('AltGraph');"
+    "    if (e.ctrlKey && !g && !e.altKey &&"
+    "        (e.key == 'ArrowUp' || e.key == 'ArrowDown' || e.key == '0')) {"
+    "      e.preventDefault();"
+    "      K.zoom(c, e.key == '0' ? 1.0 : K.step(c._z, e.key == 'ArrowUp'));"
+    "      return; }"
+    "    var n = K.name(e);"
+    "    if (!n) return;"
+    "    e.preventDefault();"
+    "    if (n == 'pgup' || n == 'pgdn')"
+    "      say('page=' + Math.max(1, Math.floor(right.clientHeight / c._z /"
+    "                                ((" ++ integer_to_list(?LINE_H) ++ ") + 6)) - 2));"
+    "    say('key=' + n); }); }".
 
 enum(L) -> lists:zip(lists:seq(0, length(L) - 1), L).
 
@@ -176,12 +285,21 @@ rungs(Ws, #{box := Box, body := Body, tab_buttons := Btns, canvas := C,
     wse:set(Ws, Body, "innerHTML", candid_wse:u(lists:flatten(head(Tab)))),
     wse:cast(Ws, D, "call", [null, C, W, H, "[]"]).
 
-%% csp_ladder's ops, the whole picture.
-%% The editor (csp_code's edit) is the desktop's so far: its status line
-%% and keeping its cursor in sight are not drawn here yet.
-edit_status(_Ws, _Hd, _Text) -> ok.
-see(_Ws, _Hd, _Y0, _Y1) -> ok.
+%% What the editor says -- a field being written and its choices, a
+%% message -- over the canvas. Always its row, said or not: the canvas
+%% under it does not go down a row and up again at every word.
+edit_status(Ws, #{status := St}, Text) ->
+    wse:set(Ws, St, "textContent", candid_wse:u(case Text of
+						      "" -> "\x{00A0}";
+						      _ -> Text
+						  end)).
 
+%% Rows Y0..Y1 of the picture (its own pixels) scrolled into sight, with a
+%% row to spare: the cursor's node after a key moved it.
+see(Ws, #{canvas := C, see := F}, Y0, Y1) ->
+    wse:cast(Ws, F, "call", [null, C, Y0, Y1]).
+
+%% csp_ladder's ops, the whole picture.
 draw(Ws, #{canvas := C, draw := D}, Ops) ->
     wse:cast(Ws, D, "call", [null, C, -1, -1, json(Ops)]).
 

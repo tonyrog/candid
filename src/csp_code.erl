@@ -117,7 +117,8 @@ local_ins(Ast) ->
 			   proplists:get_value(dir, Opts) =:= in]
 	     end, Mods).
 
-%% One tab per object, after `main'. #{name, rules, env, prefix, vars, binds}.
+%% One tab per object, after `main'. #{name, rules, env, prefix, vars, binds,
+%% src}: src is the file the module is written in when an #import brought it.
 tabs(Ast) -> tabs(Ast, "").
 
 tabs(Ast, Top) ->
@@ -127,9 +128,10 @@ tabs(Ast, Top) ->
     [#{name => "main", rules => [I || {none, I} <- All], env => GEnv,
        prefix => none, vars => vars(Main), binds => none}] ++
 	[#{name => O, rules => [I || {Mi, I} <- All, Mi =:= M], prefix => O,
-	   vars => vars(Body),
+	   vars => [{var, "State"} || lists:keymember(states, 1, Body)] ++ vars(Body),
 	   env => merge_env(GEnv, candyspeak_eval:env(Body)),
-	   own => own(candyspeak_eval:env(Body)), binds => {M, Bs}}
+	   own => own(candyspeak_eval:env(Body)), binds => {M, Bs},
+	   src => case Body of [{source, 0, F} | _] -> F; _ -> none end}
 	 || {object, _, {'WORD', _, M}, {'WORD', _, O}, Bs} <- Main,
 	    {ok, Body} <- [maps:find(M, Mods)]].
 
@@ -471,6 +473,7 @@ edit_open(V) -> {ok, V}.
 %% The whole program for paper, as ops: the editor's text as written, not
 %% saved yet too, or the file's when it is not open -- every line, linear,
 %% and nothing of editing on it: no cursor, no selection, no lights.
+print_ops(V = #{ed_main := _}) -> print_ops(main_ed(V));
 print_ops(V = #{file := File, access := A, metrics := M0}) ->
     Ed0 = case V of
 	      #{ed := E = #{}} -> {ok, E};
@@ -580,6 +583,7 @@ clip(V, S = #{clip := C}) -> V#{ed := S#{clip := none}, eclip := C}.
 %% What the editor has written and not saved, a file's (access edit):
 %% {Text, the line the cursor will be on in it} | none. The panel's save
 %% and save as take it (candid's save_edited).
+edit_text(V = #{ed_main := _}) -> edit_text(main_ed(V));
 edit_text(#{mode := edit, access := edit, ed := #{doc := D, ln := Ln}}) ->
     case caned_doc:dirty(D) of
         true -> {caned_doc:text(D), caned_doc:saved_line(D, max(1, Ln))};
@@ -893,6 +897,7 @@ source(V = #{file := File, tab := I, float := Float}, Text) ->
 %% The editor on the program as it is now -- on a node, what was sent is
 %% the node's and no longer added -- the cursor on the line it was on.
 reedit(V = #{ed := none}, _Text) -> V;
+reedit(V = #{ed_main := _}, Text) -> scoped(reedit(main_ed(V), Text));
 reedit(V = #{ed := Ed = #{ln := Ln}, file := File, access := A}, Text) ->
     case caned_doc:from_text(Text, File) of
 	{ok, D} ->
@@ -912,12 +917,47 @@ reedit(V = #{ed := Ed = #{ln := Ln}, file := File, access := A}, Text) ->
 
 %% In the editor an object's tab shows its module, no more: from its
 %% #module to its #end (caned_ui's scope); main the whole file.
-scoped(V = #{ed := Ed = #{doc := _}, tabs := Tabs, tab := I}) ->
-    V#{ed := caned_ui:set_scope(Ed, case maps:get(binds, lists:nth(I + 1, Tabs)) of
-                                        {M, _} -> {module, M};
-                                        none -> all
-                                    end)};
+%%
+%% A module an #import brought is not in the file: its tab shows it where it
+%% is written, read only, in an editor of its own. The file's editor is put
+%% aside meanwhile (ed_main), unsaved work and all, and the module's kept
+%% (views) for the next time its tab is chosen.
+scoped(V = #{ed := #{doc := _}}) ->
+    V1 = #{ed := Ed, tabs := Tabs, tab := I} = main_ed(V),
+    Tab = lists:nth(I + 1, Tabs),
+    case {maps:get(binds, Tab), elsewhere(Tab, V1)} of
+        {none, _} -> V1#{ed := caned_ui:set_scope(Ed, all)};
+        {{M, _}, none} -> V1#{ed := caned_ui:set_scope(Ed, {module, M})};
+        {{M, _}, F} ->
+            case view_ed(F, V1) of
+                {ok, Ev} -> V1#{ed := caned_ui:set_scope(Ev, {module, M}), ed_main => Ed};
+                error -> V1#{ed := caned_ui:set_scope(Ed, {module, M})}
+            end
+    end;
 scoped(V) -> V.
+
+%% The file's own editor back, where a module's from elsewhere was shown.
+main_ed(V = #{ed_main := Main, ed := View = #{file := F}}) ->
+    maps:remove(ed_main, V#{ed := Main, views => maps:put(F, View, maps:get(views, V, #{}))});
+main_ed(V) -> V.
+
+%% The file a tab's module is written in, when it is not this one.
+elsewhere(#{src := F}, #{file := File}) when F =/= none ->
+    case filename:basename(F) =:= filename:basename(File) of
+        true -> none;
+        false -> F
+    end;
+elsewhere(_Tab, _V) -> none.
+
+view_ed(F, V = #{ed := Ed}) ->
+    case maps:find(F, maps:get(views, V, #{})) of
+        {ok, E} -> {ok, E#{focused => maps:get(focused, Ed, false)}};
+        error ->
+            case caned_ui:open(F, view) of
+                {ok, S} -> {ok, S#{embedded => true, focused => maps:get(focused, Ed, false)}};
+                _ -> error
+            end
+    end.
 
 %% In the editor, a tab chosen starts at its top, as the file does: the
 %% cursor on its first line (Space goes on to the first rung).
@@ -1044,8 +1084,12 @@ paint1(V = #{tabs := Tabs, tab := I, last := Live, fired := Now0,
 	  end,
     Txt = [{"csp_st", "State " ++ state_name(V, maps:get("State", Last0, 0))}] ++
 	[{"m_" ++ N, Val(N, MEnv, Last0)} || {_, N} <- MVars] ++
-	[{"v_" ++ N, Val(N, Env, Last)} || P =/= none, Mode =/= hide,
-					   {_, N} <- Vars],
+	[{"v_" ++ N, case N of
+			 %% an object's own state machine, by its state's name
+			 "State" -> state_name(#{states => state_names(lists:nth(I + 1, Tabs))},
+					       maps:get("State", Last, 0));
+			 _ -> Val(N, Env, Last)
+		     end} || P =/= none, Mode =/= hide, {_, N} <- Vars],
     Look1 = case V of
 		#{trace := {_, _}, tshow := Tbl} ->
 		    [{"tr_tab", case Tbl of true -> ""; false -> "hid" end},
@@ -1083,7 +1127,10 @@ lights(V = #{tabs := Tabs = [Main | _], tab := I, last := Live, fired := Now0,
             none -> {Live, Now0 ++ [R || {R, T} <- maps:to_list(Glow), Ms - T < ?GLOW]};
             _ -> {look_values(V), look}
         end,
-    Base = filename:basename(File),
+    Base = filename:basename(case V of
+                                 #{ed := #{file := Shown}} -> Shown;
+                                 _ -> File
+                             end),
     Scope = fun(#{env := Env, rules := Rules, prefix := P}) ->
                     O = case P of none -> ""; _ -> P end,
                     Last = values(Last0, P),
