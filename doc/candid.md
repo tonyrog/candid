@@ -307,6 +307,31 @@ panel's: an assume says it to varp, as a count over the keys --
 every key at once, and a trace that does is no run a person can make. Every
 `#annotate varp` is described in candyspeak's `doc/varp.md`.
 
+## Arrays
+
+An array of buttons or lamps is one row: its name, then its elements side by
+side, `[0]` first, a button and a lamp the same size. Arrays one above
+another stand in columns, so `offset=N` on the array leaves N empty cells
+before it -- an elevator's down buttons start on the second floor:
+
+    #digital UBtn[5] in 1..5          // up, floors 1..5
+    #digital DBtn[5] in 6..10         // down, floors 2..6
+    #digital HLed[6] out 11..16
+    #annotate panel DBtn offset=1 label="down"
+
+Other arrays -- sliders, meters -- are a row per element as before.
+
+## A simulation
+
+`X.sim.csp` beside `X.csp` is run with it (`csp --sim`): it writes the
+program's inputs and reads its outputs, the world the program is in. An input
+it writes is shown as an output, a lamp or a meter. Its own `#digital` and
+`#analog` inputs are buttons of the world's -- a door held open, a sensor
+stuck -- shown after the program's, with its own `#annotate panel` lines.
+Its rules are a tab, `sim`, after the objects. The bar's `sim` group loads
+another (`load...`), stops running it but keeps it (`on/off`) and drops it
+(`unload`); each starts the program again.
+
 ## The bar
 
 At the top are the program chooser (every `.csp` file in candid's `demo/`

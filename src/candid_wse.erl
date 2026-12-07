@@ -25,11 +25,14 @@
 
 -define(TRACE_BOX, "flex:none;max-height:35vh;overflow:auto;").  % at the bottom
 -define(LAMP,     "display:inline-block;width:18px;height:18px;"
-		  "border-radius:9px;border:1px solid #555;").
+		  "border-radius:9px;border:1px solid #555;vertical-align:middle;").
 -define(PIXEL,    "display:inline-block;width:22px;height:22px;"
 		  "border:1px solid #444;margin-right:2px;"
 		  "vertical-align:middle;").
 -define(LAMP_ON,  "background:#3f3;box-shadow:0 0 8px #3f3").
+%% A button or a lamp in an array's row, and a gap there.
+-define(CELL,     "display:inline-block;width:30px;height:22px;"
+		  "margin-right:3px;vertical-align:middle;").
 -define(LAMP_OFF, "background:#252525").
 %% The glass. `shape=round' is a CRT face: the corners of the value range fall
 %% outside it, which is a choice and not a bug -- a channel at both extremes at
@@ -428,6 +431,16 @@ runstep(Ws, Bar, Spec = #{views := Vs, chat := Chat}) ->
     Mk(File, "save", "save"),
     Mk(File, "save as\x{2026}", "saveas"),
     target_field(Ws, Wrap, Id, maps:get(target, Spec)),
+    %% The world the program runs in: candid:sim_bar/2. A page cannot show
+    %% the server's files, so load... asks for the name.
+    Sim = Box("sim"),
+    Ld = Mk(Sim, "load\x{2026}", "sim=load"),
+    wse:set(Ws, Ld, "onclick",
+	    wse:newf(Ws, "", "{ var r = prompt('simulation (next to the program, "
+		     "or a full path)', ''); if (r) Wse.notify(" ++
+			 integer_to_list(Id) ++ ", 'sim=load=' + r); }")),
+    Mk(Sim, "on/off", "sim=toggle"),
+    Mk(Sim, "unload", "sim=unload"),
     Run = Box("run"),
     RunB  = Mk(Run, "go",    "mode=run"),
     PauseB = Mk(Run, "pause", "mode=step"),
@@ -578,6 +591,7 @@ row(Ws, Root, {Kind, Name, _W}, Look) ->
 
 row_nodes(Ws, Left, {keypad, Pad}) -> keypad(Ws, Left, Pad);
 row_nodes(Ws, Left, {group, G}) -> group(Ws, Left, G);
+row_nodes(Ws, Left, {strip, S}) -> array_row(Ws, Left, S);
 row_nodes(Ws, Left, {W = {_, Name, _}, Look}) -> [{Name, row(Ws, Left, W, Look)}].
 
 %% A group with no kind of its own: its name, and under it the members'
@@ -593,6 +607,44 @@ group(Ws, Root, #{label := Label, rows := Rows}) ->
     Nodes = [{Name, row(Ws, Box, W, Look)} || {W = {_, Name, _}, Look} <- Rows],
     wse:appendChild(Ws, Root, Box),
     Nodes.
+
+%% An array: its name, then its elements side by side, a button and a lamp
+%% the same size, a gap an empty cell -- arrays one above another stand in
+%% columns.
+array_row(Ws, Root, #{label := Label, cells := Cells}) ->
+    Row = wse:createElement(Ws, "div"),
+    wse:setStyle(Ws, Row, "margin:4px 0;font:14px monospace;white-space:nowrap"),
+    L = wse:createElement(Ws, "span"),
+    wse:setStyle(Ws, L, "display:inline-block;width:110px;color:#ccc;"
+		 "vertical-align:middle"),
+    wse:appendChild(Ws, L, wse:createTextNode(Ws, candid_wse:u(Label))),
+    wse:appendChild(Ws, Row, L),
+    Nodes = lists:append([array_cell(Ws, Row, C) || C <- Cells]),
+    wse:appendChild(Ws, Root, Row),
+    Nodes.
+
+array_cell(Ws, Row, gap) ->
+    G = wse:createElement(Ws, "span"),
+    wse:setStyle(Ws, G, ?CELL),
+    wse:appendChild(Ws, Row, G),
+    [];
+array_cell(Ws, Row, {{Kind, Name, _}, Look}) ->
+    Node = case Kind of
+	       push -> {switch, B, Hue, Idle} = push(Ws, Row, Name, Look),
+		       {cell, B, Hue, Idle};
+	       toggle -> {switch, B, Hue, Idle} = switch(Ws, Row, Name, Look),
+			 {cell, B, Hue, Idle};
+	       _ ->
+		   %% a lamp as any other, in a frame the size of a button
+		   F = wse:createElement(Ws, "span"),
+		   wse:setStyle(Ws, F, ?CELL "border:1px solid #444;"
+				"box-sizing:border-box;text-align:center;"
+				"line-height:18px"),
+		   wse:appendChild(Ws, Row, F),
+		   lamp(Ws, F, Look)
+	   end,
+    paint1(Ws, {ok, Node}, case Node of {cell, _, _, I} -> I; _ -> 0 end),
+    [{Name, Node}].
 
 %% A keypad: one row, its label, then the keys in a grid of `cols' columns,
 %% each one a push or a toggle as it is declared, named by its label and lit
@@ -1067,6 +1119,14 @@ paint1(Ws, {ok, {lamp, Node, {On, Off}}}, V) ->
 paint1(Ws, {ok, {switch, Node, {On, _Off}, Idle}}, V) ->
     style(Ws, Node, ["width:60px;padding:4px;font:14px monospace;"
 		     "border:1px solid #555;",
+		     case V =:= Idle of
+			 true -> "background:#333;color:#eee";
+			 false -> ["background:", On, ";color:#111;font-weight:bold"]
+		     end]),
+    wse:set(Ws, Node, "textContent", candid_wse:u(label(V)));
+%% An array's cell: a button as a switch, a lamp square, both one size.
+paint1(Ws, {ok, {cell, Node, {On, _Off}, Idle}}, V) ->
+    style(Ws, Node, [?CELL, "padding:0;font:12px monospace;border:1px solid #555;",
 		     case V =:= Idle of
 			 true -> "background:#333;color:#eee";
 			 false -> ["background:", On, ";color:#111;font-weight:bold"]

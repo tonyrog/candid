@@ -141,6 +141,7 @@ bits({'INT', _, A}) -> A.
 
 pins(Ps) -> lists:join(" ", [pin(P) || P <- Ps]).
 
+pin({pin, _, {range, _, {'INT', _, A}, {'INT', _, B}}}) -> [A, "..", B];
 pin({pin, _, {_, _, N}}) -> N;
 pin({port_pin, _, {'INT', _, P}, {range, _, {'INT', _, A}, {'INT', _, B}}}) ->
     [P, ":", A, "..", B];

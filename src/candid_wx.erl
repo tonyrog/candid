@@ -45,6 +45,7 @@
 -define(INK,     {221, 221, 221}).
 -define(DIM,     {136, 136, 136}).
 -define(LABEL_W, 110).
+-define(CELL_W, 30).       % a button or a lamp in an array's row
 -define(PIXEL,   22).
 -define(DOCK_H,  300).
 
@@ -254,6 +255,11 @@ chooser1(H, Root, Spec = #{period := Now, periods := Periods, views := Views,
     Button(File, "print\x{2026}", "print"),
     %% Where it runs: a dialog (connect/2), the tab says where it is.
     Button(File, "connect\x{2026}", "connect"),
+    %% The world the program runs in: candid:sim_bar/2.
+    Sim = Group(Row1, "sim"),
+    Button(Sim, "load\x{2026}", "sim=load"),
+    Button(Sim, "on/off", "sim=toggle"),
+    Button(Sim, "unload", "sim=unload"),
     Run = {RBox, RIn} = Group(Row1, "run"),
     RunB = Button(Run, "go", "mode=run"),
     PauseB = Button(Run, "pause", "mode=step"),
@@ -695,6 +701,7 @@ row(H, Left, {Kind, Name, _W}, Look) ->
 
 row_nodes(H, Left, {keypad, Pad}) -> keypad(H, Left, Pad);
 row_nodes(H, Left, {group, G}) -> group(H, Left, G);
+row_nodes(H, Left, {strip, S}) -> array_row(H, Left, S);
 row_nodes(H, Left, {W = {_, Name, _}, Look}) -> [{Name, row(H, Left, W, Look)}].
 
 label_w(H) ->
@@ -714,6 +721,7 @@ labels(Rows, Pixels, Plots) ->
 	[maps:get(id, G) || G <- Plots].
 
 row_labels({keypad, #{label := L}}) -> [L];
+row_labels({strip, #{label := L}}) -> [L];
 row_labels({group, #{label := L, rows := Rs}}) ->
     [L | [maps:get(label, Look) || {_, Look} <- Rs]];
 row_labels({_W, Look}) -> [maps:get(label, Look)].
@@ -724,6 +732,43 @@ group(H, Left, #{label := Label, rows := Rows}) ->
     T = text(H, Left, Label, {136, 170, 187}),
     wxSizer:add(wxWindow:getSizer(Left), T, [{flag, ?wxTOP bor ?wxLEFT}, {border, 6}]),
     [{Name, row(H, Left, W, Look)} || {W = {_, Name, _}, Look} <- Rows].
+
+%% An array: its name, then its elements side by side, a button and a lamp
+%% the same size, a gap an empty cell -- arrays one above another stand in
+%% columns.
+array_row(H, Left, #{label := Label, cells := Cells}) ->
+    Row = wxBoxSizer:new(?wxHORIZONTAL),
+    L = text(H, Left, Label, {204, 204, 204}),
+    wxWindow:setMinSize(L, {label_w(H), -1}),
+    wxSizer:add(Row, L, [{flag, ?wxALIGN_CENTER_VERTICAL}]),
+    {_, Th, _, _} = wxWindow:getTextExtent(Left, "0", [{theFont, font(H)}]),
+    Size = {?CELL_W, Th + 8},
+    Nodes = lists:append([array_cell(H, Left, Row, C, Size) || C <- Cells]),
+    wxSizer:add(wxWindow:getSizer(Left), Row, [{flag, ?wxALL}, {border, 4}]),
+    Nodes.
+
+array_cell(_H, _Left, Row, gap, {W, _}) ->
+    wxSizer:addSpacer(Row, W + 3),
+    [];
+array_cell(H, Left, Row, {{Kind, Name, _}, Look}, Size = {W, _}) ->
+    In = wxBoxSizer:new(?wxHORIZONTAL),
+    wxSizer:add(Row, In, [{flag, ?wxRIGHT bor ?wxALIGN_CENTER_VERTICAL}, {border, 3}]),
+    Node = case Kind of
+	       push -> push(H, Left, In, Name, Look, W);
+	       toggle -> switch(H, Left, In, Name, Look, W);
+	       _ ->
+		   %% a lamp as any other, in a frame the size of a button
+		   F = wxPanel:new(Left, [{size, Size}, {style, ?wxBORDER_SIMPLE}]),
+		   wxWindow:setMinSize(F, Size),
+		   FS = wxBoxSizer:new(?wxHORIZONTAL),
+		   wxWindow:setSizer(F, FS),
+		   wxSizer:addStretchSpacer(FS),
+		   Lamp = lamp(H, F, FS, Look),
+		   wxSizer:addStretchSpacer(FS),
+		   wxSizer:add(In, F, []),
+		   Lamp
+	   end,
+    [{Name, Node}].
 
 %% A keypad: its label, then the keys in a grid of `cols' columns, each a
 %% push or a toggle as it is declared, named by its label, lit while away
@@ -757,18 +802,22 @@ frame_box(Parent, Label) ->
     wxSizer:add(S, T, [{flag, ?wxALL}, {border, 2}]),
     {F, T}.
 
-switch(H, Left, Row, Name, Look = #{colour := Hue}) ->
+switch(H, Left, Row, Name, Look) -> switch(H, Left, Row, Name, Look, 60).
+
+switch(H, Left, Row, Name, Look = #{colour := Hue}, MinW) ->
     Idle = maps:get(idle, Look, 0),
     Pid = self(),
     B = btn(H, Left, integer_to_list(Idle),
-	    #{min_w => 60,
+	    #{min_w => MinW,
 	      click => fun() -> Pid ! {candid_wx, {widget, Name}} end}),
     wxSizer:add(Row, B, []),
     {switch, B, Hue, Idle}.
 
 %% Held down rather than latched: the pressed level while held, the resting
 %% one on release -- 1 and 0, or 0 and 1 for an input declared invert.
-push(H, Left, Row, Name, Look = #{colour := Hue}) ->
+push(H, Left, Row, Name, Look) -> push(H, Left, Row, Name, Look, 60).
+
+push(H, Left, Row, Name, Look = #{colour := Hue}, MinW) ->
     Idle = maps:get(idle, Look, 0),
     Pid = self(),
     Send = fun(V) -> fun() -> Pid ! {candid_wx, {widget, Name ++ "=" ++
@@ -777,7 +826,7 @@ push(H, Left, Row, Name, Look = #{colour := Hue}) ->
 	   end,
     %% dragging off must not leave it held: btn lets go on leaving
     B = btn(H, Left, integer_to_list(Idle),
-	    #{min_w => 60, down => Send(1 - Idle), up => Send(Idle)}),
+	    #{min_w => MinW, down => Send(1 - Idle), up => Send(Idle)}),
     wxSizer:add(Row, B, []),
     {switch, B, Hue, Idle}.
 

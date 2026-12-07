@@ -32,7 +32,7 @@ run() ->
     %% 1. derivation
     Widgets = candid:widgets(Ast),
     expect("widgets derived from declarations",
-	   Widgets =:= [{toggle, "Button", 1}, {lamp, "Led", 1}], Widgets),
+	   Widgets =:= [{push, "Button", 1}, {lamp, "Led", 1}], Widgets),
 
     P = track_panel(spawn(fun() -> candid:run(fake_ws, "panel", Demo) end)),
     timer:sleep(?SETTLE),
@@ -569,14 +569,14 @@ annotate_check() ->
     %% BathMotion is the push in home.csp -- motion is a pulse. The buttons are
     %% switches on purpose: a held mouse button is a mouse button not clicking
     %% anything else, so an armed house could not be poked at.
-    expect("#annotate kind=push overrides the derived toggle",
+    expect("#annotate kind=push is honoured",
 	   Kind("BathMotion") =:= push, Kind("BathMotion")),
     expect("#annotate kind=toggle is honoured too",
 	   Kind("ArmButton") =:= toggle andalso
 	   Kind("NightButton") =:= toggle,
 	   {Kind("ArmButton"), Kind("NightButton")}),
-    expect("an un-annotated digital in stays a toggle",
-	   Kind("FrontDoor") =:= toggle, Kind("FrontDoor")),
+    expect("an un-annotated digital in is a push",
+	   Kind("FrontDoor") =:= push, Kind("FrontDoor")),
     expect("#annotate kind=action and kind=dial",
 	   Kind("Siren") =:= action andalso Kind("IndoorTemp") =:= dial,
 	   {Kind("Siren"), Kind("IndoorTemp")}),
@@ -587,8 +587,99 @@ annotate_check() ->
     Tmp = "/tmp/csp_ann_bad.csp",
     ok = file:write_file(Tmp, Bad),
     {ok, A2} = candyspeak:parse(Tmp),
+    {ok, Ad} = candyspeak:parse_text("#digital D[3] in pulldown 1..3\n#digital L[2] out 4,5\n",
+                                     "/tmp/csp_darr.csp", []),
+    expect("a digital array: a push or a lamp per element",
+           candid:widgets(Ad) =:= [{push, "D[0]", 1}, {push, "D[1]", 1}, {push, "D[2]", 1},
+                                   {lamp, "L[0]", 1}, {lamp, "L[1]", 1}],
+           candid:widgets(Ad)),
+    %% A simulation beside the program (X.sim.csp): csp gets --sim, and an
+    %% input it writes is shown as the world's -- a lamp, not a button.
+    ok = file:write_file("/tmp/csp_simp.csp", "#digital Open in 1\n#digital Go in 3\n"
+                         "#digital Motor out 2\nMotor = Go && !Open\n"),
+    ok = file:write_file("/tmp/csp_simp.sim.csp", "#variable P = 0\n"
+                         "P = P + 1 ? Motor && P < 5\nOpen = P >= 5\n"),
+    {ok, As} = candyspeak:parse("/tmp/csp_simp.csp"),
+    Ws = candid:widgets(candid:driven(As, candid:sim_writes("/tmp/csp_simp.csp"))),
+    expect("a simulated input is a lamp, the rest as declared; csp gets --sim",
+           Ws =:= [{lamp, "Open", 1}, {push, "Go", 1}, {lamp, "Motor", 1}] andalso
+           candid:csp_files("/tmp/csp_simp.csp") =:=
+               ["--sim=/tmp/csp_simp.sim.csp", "/tmp/csp_simp.csp"] andalso
+           candid:csp_files("/tmp/csp_simp.sim.csp") =:= ["/tmp/csp_simp.sim.csp"],
+           Ws),
+    %% The simulation's tab: after the objects, its own file read only, its
+    %% rules numbered after the program's. The bar's sim group: off keeps it
+    %% (not run, its inputs the hand's again), unload drops it.
+    {ok, Ap} = candyspeak:parse("/tmp/csp_simp.csp", [sources]),
+    Vp = csp_code:control(csp_code:new({?MODULE, ui}, where, {Ap, "/tmp/csp_simp.csp"}, #{},
+                                       #{editor => true,
+                                         sim => {"/tmp/csp_simp.sim.csp", true}}),
+                          "ladder"),
+    #{tabs := [_, Tp]} = Vp,
+    #{ed := Ep} = csp_code:control(Vp, "tab=1"),
+    expect("the simulation is a tab: its own file, read only, numbered after the program",
+           {maps:get(name, Tp), [No || #{no := No} <- maps:get(rules, Tp)],
+            maps:get(file, Ep), maps:get(access, Ep)}
+           =:= {"sim", [2, 3], "/tmp/csp_simp.sim.csp", view},
+           {maps:get(name, Tp), maps:get(rules, Tp), maps:get(file, Ep)}),
+    _ = csp_code:refresh(csp_code:control(Vp, "tab=1"), #{"P" => 3, "Open" => 0}),
+    Ps = lists:flatten(io_lib:format("~p", [get(painted)])),
+    expect("the simulation's own values in its tab",
+           string:str(Ps, "\"v_P\",\"3\"") > 0, Ps),
+    Sp = "/tmp/csp_simp.csp",
+    put(candid_sims, #{}),
+    R1 = candid:sim(Sp),
+    new = candid:sim_bar(Sp, "toggle"),
+    R2 = {candid:sim(Sp), candid:csp_files(Sp), candid:sim_writes(Sp)},
+    new = candid:sim_bar(Sp, "unload"),
+    R3 = {candid:sim(Sp), candid:csp_files(Sp)},
+    new = candid:sim_bar(Sp, "load=csp_simp.sim.csp"),
+    R4 = candid:sim(Sp),
+    erase(candid_sims),
+    expect("sim off: still loaded, not run, its inputs the hand's; unloaded: the "
+           "file beside not taken again; load: by name next to the program",
+           {R1, R2, R3, R4} =:=
+               {{"/tmp/csp_simp.sim.csp", true},
+                {{"/tmp/csp_simp.sim.csp", false}, [Sp], []},
+                {none, [Sp]},
+                {"/tmp/csp_simp.sim.csp", true}},
+           {R1, R2, R3, R4}),
+    %% The editor opens what it cannot draw as a rung: a pin range on a
+    %% plain #digital, a pack.
+    ok = file:write_file("/tmp/csp_ed_odd.csp",
+                         "#digital L[6] out 11..16\n#variable F:8 = 0\n"
+                         "#variable A:3 = 5\n#variable B:5 = 1\nF <<= A:3 B:5 ? 1\n"),
+    {ok, Eo} = caned_ui:open("/tmp/csp_ed_odd.csp", edit),
+    So = lists:flatten(caned_ui:plain(Eo, 20, 100)),
+    expect("the editor shows a pin range and a pack as they are written",
+           string:find(So, "11..16") =/= nomatch andalso
+           string:find(So, "F <<= A:3 B:5 ? 1") =/= nomatch, So),
+    %% An array of buttons or lamps is one row of cells; offset= leaves
+    %% gaps first so arrays stand in columns. The simulation's own pins are
+    %% the world's buttons beside the program's.
+    ok = file:write_file("/tmp/csp_strip.csp",
+                         "#digital U[3] in 1..3\n#digital D[3] in 4..6\n"
+                         "#digital L[4] out 7..10\n#analog A[2] in 0,1\n"
+                         "#annotate panel D offset=1 label=\"down\"\n"),
+    ok = file:write_file("/tmp/csp_strip.sim.csp",
+                         "#digital Jam in 90\n#annotate panel Jam kind=toggle\n"),
+    put(candid_sims, #{}),
+    {ok, Ast0} = candyspeak:parse("/tmp/csp_strip.csp"),
+    Rs = candid:rows(Ast0 ++ candid:sim_own("/tmp/csp_strip.csp")),
+    erase(candid_sims),
+    Shape2 = [case X of
+                  {strip, #{label := Lb, cells := Cs}} ->
+                      {Lb, [case C of gap -> gap; {{K, _, _}, _} -> K end || C <- Cs]};
+                  {{K, N, _}, _} -> {K, N}
+              end || X <- Rs],
+    expect("arrays of buttons and lamps are rows of cells, offset= a gap first; "
+           "other arrays one row each; the simulation's own button last",
+           Shape2 =:= [{"U", [push, push, push]}, {"down", [gap, push, push, push]},
+                       {"L", [lamp, lamp, lamp, lamp]},
+                       {slider, "A[0]"}, {slider, "A[1]"}, {toggle, "Jam"}],
+           Shape2),
     expect("an impossible kind is refused, derived kind stands",
-	   [K || {K, "B", _} <- candid:widgets(A2)] =:= [toggle],
+	   [K || {K, "B", _} <- candid:widgets(A2)] =:= [push],
 	   candid:widgets(A2)),
 
     %% and candyspeak itself catches a target that does not exist

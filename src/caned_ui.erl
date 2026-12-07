@@ -1533,8 +1533,10 @@ line_rows(S = #{doc := D, ln := Cur}, L, {Width, CoilW}, Nos, Cs) ->
 	    [Box(top) || L =:= F] ++ [Box({text, lists:nth(L - F + 1, Ts)})] ++
 		[Box(bottom) || L =:= La];
 	none ->
+	    %% A pack or an unpack is a rule with no rung (caned_doc:printable):
+	    %% its text, as a line that is no statement.
 	    case caned_doc:stmt(D, L) of
-		none ->
+		Plain when Plain =:= none; element(1, Plain) =:= rule ->
 		    Txt = caned_doc:line(D, L),
 		    [[{NoA, No}, {text, ind(S, L, indent(Txt)) ++ string:trim(Txt, leading)}]];
 		St -> [[{NoA, No} | card_row(S, L, St)]]

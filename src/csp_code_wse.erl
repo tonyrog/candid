@@ -326,6 +326,11 @@ paint(Ws, #{paint := F}, Cs, Ts) ->
 %% top frame, where they stay in view.
 head(#{binds := none}) ->
     "";
+head(#{binds := sim, src := F, sim := On, vars := Vars}) ->
+    [["<div class='bind'>simulation ", esc(filename:basename(F)),
+      case On of true -> " -- runs with the program"; false -> " -- off" end,
+      "</div>"],
+     vals("v_", none, Vars)];
 head(Tab = #{binds := {M, Bs}, vars := Vars, prefix := P}) ->
     [["<div class='bind'>#", M, " ", maps:get(name, Tab), " ",
       esc(lists:join("  ", [csp_code:bind(B) || B <- Bs])), "</div>"],

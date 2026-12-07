@@ -135,6 +135,24 @@ tabs(Ast, Top) ->
 	 || {object, _, {'WORD', _, M}, {'WORD', _, O}, Bs} <- Main,
 	    {ok, Body} <- [maps:find(M, Mods)]].
 
+%% The simulation beside the program (csp --sim), a tab after the objects:
+%% its own file, its rules numbered after the program's as csp numbers them,
+%% its values the program's -- it has none of its own prefix. Off, it is
+%% shown and not run: nothing of it is lit. Sim is none | {File, On}.
+sim_tab(none, _Ast, _Tabs) -> [];
+sim_tab({F, On}, Ast, [#{env := GEnv} | _]) ->
+    case candyspeak:parse(F, [sources]) of
+	{ok, SAst} ->
+	    N = length([R || {_, R = #{}} <- tagged(Ast, "")]),
+	    All = tagged(SAst, F),
+	    [#{name => case On of true -> "sim"; false -> "sim (off)" end,
+	       rules => [R#{no := No + N} || {none, R = #{no := No}} <- All],
+	       env => merge_env(GEnv, candyspeak_eval:env(SAst)),
+	       prefix => none, vars => vars(SAst), binds => sim,
+	       src => F, sim => On}];
+	_ -> []
+    end.
+
 %% The program outside its #module definitions, and each definition's body.
 %% A module ends at the #end that closes it, not at one closing an #in in it.
 %% A body starts with the {source, 0, File} it was written in, when it was
@@ -295,7 +313,8 @@ new(C, Where, Src, Cfg) -> new(C, Where, Src, Cfg, #{}).
 %% node's image says so); off -- the rules switched off (#disable), by number.
 new(C, Where, {Ast, File}, Cfg, Opts) ->
     Float = maps:get(float, Opts, fixpoint),
-    Tabs = tabs(Ast, File),
+    Tabs0 = tabs(Ast, File),
+    Tabs = Tabs0 ++ sim_tab(maps:get(sim, Opts, none), Ast, Tabs0),
     Cols = colours(Cfg),
     H = cui(C, new, [Where, Tabs, #{colours => Cols}]),
     V = #{ui => C, h => H, event => maps:get(event, H),
@@ -927,6 +946,11 @@ scoped(V = #{ed := #{doc := _}}) ->
     Tab = lists:nth(I + 1, Tabs),
     case {maps:get(binds, Tab), elsewhere(Tab, V1)} of
         {none, _} -> V1#{ed := caned_ui:set_scope(Ed, all)};
+        {sim, F} when F =/= none ->
+            case view_ed(F, V1) of
+                {ok, Ev} -> V1#{ed := caned_ui:set_scope(Ev, all), ed_main => Ed};
+                error -> V1#{ed := caned_ui:set_scope(Ed, all)}
+            end;
         {{M, _}, none} -> V1#{ed := caned_ui:set_scope(Ed, {module, M})};
         {{M, _}, F} ->
             case view_ed(F, V1) of
@@ -1089,7 +1113,8 @@ paint1(V = #{tabs := Tabs, tab := I, last := Live, fired := Now0,
 			 "State" -> state_name(#{states => state_names(lists:nth(I + 1, Tabs))},
 					       maps:get("State", Last, 0));
 			 _ -> Val(N, Env, Last)
-		     end} || P =/= none, Mode =/= hide, {_, N} <- Vars],
+		     end} || P =/= none orelse maps:get(binds, lists:nth(I + 1, Tabs)) =:= sim,
+			     Mode =/= hide, {_, N} <- Vars],
     Look1 = case V of
 		#{trace := {_, _}, tshow := Tbl} ->
 		    [{"tr_tab", case Tbl of true -> ""; false -> "hid" end},

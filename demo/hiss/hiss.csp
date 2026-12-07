@@ -1,0 +1,163 @@
+// Hiss, 6 våningar (index 0..5 = våning 1..6), tillståndsmaskin + SCAN.
+// Schaktet -- motor, dörrar, givare -- är hiss.sim.csp:
+//   csp --sim hiss.sim.csp hiss.csp
+
+// Knappar och lampor, index = våning - 1
+#digital UBtn[5] in pulldown 1,3,5,7,9       // upp, våning 1..5
+#digital DBtn[5] in pulldown 2,4,6,8,10      // ner, våning 2..6
+#digital HLed[6] out 11..16
+#digital CBtn[6] in pulldown 21..26          // korgen
+#digital CLed[6] out 31..36
+
+// ---- givare ----
+#digital FloorSens[6] in 41..46   // korgen står i nivå med våning i+1
+#digital SlowSens in 47           // "sakta in" strax före en våning
+#digital DoorClosed in 48         // dörrar helt stängda och låsta
+#digital DoorOpenFull in 49
+#digital Photo in 50              // fotocellen bruten
+#digital Fire in 51               // brandlarm
+#digital Reset in 52              // återställning efter nödläge
+#analog  Load:16 in 0             // lastvåg, kg
+#param MaxLoad:16 = 600
+#annotate panel Fire kind=toggle
+
+// ---- utsignaler ----
+#digital MotorUp out 61
+#digital MotorDn out 62
+#digital MotorSlow out 63         // krypfart (mjukstopp)
+#digital Brake out 64
+#digital DoorOpenCmd out 65
+#digital DoorCloseCmd out 66
+#variable Display:4 = 1           // våningsdisplay 1..6
+#variable ArrowUp:1 = 0
+#variable ArrowDn:1 = 0
+#variable OverloadLamp:1 = 0
+
+// ---- Internt ----
+#variable CarReq:6 = 0
+#variable UpReq:6 = 0
+#variable DnReq:6 = 0
+#variable ParkReq:6 = 0
+#variable Floor = 0        // senast passerade/aktuella våning 0..5
+#variable Dir = 0          // 1 upp, -1 ner, 0 ingen
+#variable Slowing:1 = 0
+#timer DwellT 4000
+#timer ParkT 120000
+
+#states IDLE MOVING_UP MOVING_DOWN DOORS_OPENING DOORS_OPEN DOORS_CLOSING OVERLOAD EMERGENCY
+
+// ---- SCAN-hjälpare ----
+#local Bit = 1 << Floor
+#local AboveM = 0x3F & ~((2 << Floor) - 1)
+#local BelowM = Bit - 1
+#local AllReq = CarReq | UpReq | DnReq | ParkReq
+#local ReqAbove = (AllReq & AboveM) != 0
+#local ReqBelow = (AllReq & BelowM) != 0
+#local NBu = 2 << Floor
+#local AboveNu = 0x3F & ~((4 << Floor) - 1)
+#local NBd = Bit >> 1
+#local BelowNd = NBd - 1
+#local StopUpN = ((CarReq | ParkReq | UpReq) & NBu) != 0 || ((DnReq & NBu) != 0 && (AllReq & AboveNu) == 0) || Floor >= 4
+#local StopDnN = ((CarReq | ParkReq | DnReq) & NBd) != 0 || ((UpReq & NBd) != 0 && (AllReq & BelowNd) == 0) || Floor <= 1
+#local HereU = ((CarReq | ParkReq | UpReq) & Bit) != 0 || ((DnReq & Bit) != 0 && !ReqAbove)
+#local HereD = ((CarReq | ParkReq | DnReq) & Bit) != 0 || ((UpReq & Bit) != 0 && !ReqBelow)
+#local Serve = (Dir != -1 && HereU) || (Dir == -1 && HereD)
+#local GoUp = ReqAbove && (Dir != -1 || !ReqBelow)
+#local GoDn = ReqBelow && !GoUp
+#local Overload = Load > MaxLoad
+#local FloorBits = [| i=0..5 : FloorSens[i] << i]
+#local AtFloor = (FloorBits & Bit) != 0
+#local FIdx = [+ i=1..5 : FloorBits >= (1 << i)]
+#local CarBtn = [| i=0..5 : CBtn[i] << i]
+#local HallUp = [| i=0..4 : UBtn[i] << i]
+#local HallDn = [| i=0..4 : DBtn[i] << (i+1)]
+#local Pressed = ((CarBtn | HallUp | HallDn) & Bit) != 0
+#local InDoor = State == DOORS_OPENING || State == DOORS_OPEN
+#local ClrCar = InDoor * Bit
+#local ClrUp = (InDoor && (Dir != -1 || !ReqBelow)) * Bit
+#local ClrDn = (InDoor && (Dir != 1 || !ReqAbove)) * Bit
+
+#annotate varp invariant "!(MotorUp || MotorDn) || DoorClosed"
+
+#in INIT
+    State = IDLE, ParkT = 1
+#end
+
+#in IDLE
+    State = MOVING_UP, Dir = 1 ? GoUp && !Serve && DoorClosed
+    State = MOVING_DOWN, Dir = -1 ? GoDn && !Serve && DoorClosed
+    State = DOORS_OPENING ? Serve && AtFloor
+    Dir = 0 ? AllReq == 0
+    ParkReq = 1 ? timeout(ParkT) && Floor != 0 && AllReq == 0
+#end
+
+#in MOVING_UP
+    Slowing = 1 ? SlowSens && StopUpN
+    Floor = Floor + 1 ? (FloorBits & NBu) != 0
+    State = DOORS_OPENING, Slowing = 0 ? (FloorBits & NBu) != 0 && (Slowing || NBu == 32)
+#end
+
+#in MOVING_DOWN
+    Slowing = 1 ? SlowSens && StopDnN
+    Floor = Floor - 1 ? (FloorBits & NBd) != 0
+    State = DOORS_OPENING, Slowing = 0 ? (FloorBits & NBd) != 0 && (Slowing || NBd == 1)
+#end
+
+#in DOORS_OPENING DOORS_OPEN
+    ParkReq = ParkReq & ~Bit
+    Dir = -1 ? Dir == 1 && !ReqAbove && (DnReq & Bit) != 0
+    Dir = 1 ? Dir == -1 && !ReqBelow && (UpReq & Bit) != 0
+#end
+
+#in DOORS_OPENING
+    State = DOORS_OPEN, DwellT = 1 ? DoorOpenFull
+#end
+
+#in DOORS_OPEN
+    DwellT = 1 ? Photo || Pressed
+    State = OVERLOAD ? Overload
+    State = DOORS_CLOSING ? timeout(DwellT) && !Photo && !Overload
+#end
+
+#in DOORS_CLOSING
+    State = IDLE, ParkT = 1 ? DoorClosed && !Photo && !Overload && !Pressed
+    State = OVERLOAD ? Overload
+    State = DOORS_OPENING ? Photo || Pressed
+#end
+
+#in OVERLOAD
+    State = DOORS_OPEN, DwellT = 1 ? !Overload && DoorOpenFull
+#end
+
+#in EMERGENCY
+    CarReq = 0, UpReq = 0, DnReq = 0, ParkReq = 0
+    // återställning: står i nivå -> IDLE, annars kryp ner till närmaste våning
+    State = IDLE, Floor = FIdx, Slowing = 0 ? !Fire && Reset && FloorBits != 0
+    State = MOVING_DOWN, Slowing = 1, Floor = Floor + (Dir == 1), Dir = -1 ? !Fire && Reset && FloorBits == 0 && DoorClosed
+#end
+
+// ---- gemensamt för normala tillstånd: köer, knapplampor, säkerhet ----
+#in IDLE MOVING_UP MOVING_DOWN DOORS_OPENING DOORS_OPEN DOORS_CLOSING OVERLOAD
+    CarReq = (CarReq | CarBtn) & ~ClrCar
+    UpReq = (UpReq | (HallUp & 0x1F)) & ~ClrUp
+    DnReq = (DnReq | (HallDn & 0x3E)) & ~ClrDn
+    // står sist så de vinner
+    State = EMERGENCY ? (State == MOVING_UP || State == MOVING_DOWN) && !DoorClosed
+    State = EMERGENCY ? Fire
+#end
+
+// ---- utsignaler, alla tillstånd ----
+#in IDLE MOVING_UP MOVING_DOWN DOORS_OPENING DOORS_OPEN DOORS_CLOSING OVERLOAD EMERGENCY
+    MotorUp = State == MOVING_UP && DoorClosed
+    MotorDn = State == MOVING_DOWN && DoorClosed
+    MotorSlow = Slowing
+    Brake = !((State == MOVING_UP || State == MOVING_DOWN) && DoorClosed)
+    DoorOpenCmd = (State == DOORS_OPENING || State == OVERLOAD) && !DoorOpenFull
+    DoorCloseCmd = State == DOORS_CLOSING && !DoorClosed
+    Display = Floor + 1
+    ArrowUp = Dir == 1, ArrowDn = Dir == -1
+    OverloadLamp = State == OVERLOAD
+// knapplamporna visar anropet, inte knappen
+    [i=0..5] HLed[i] = ((UpReq | DnReq) >> i) & 1
+    [i=0..5] CLed[i] = (CarReq >> i) & 1
+#end

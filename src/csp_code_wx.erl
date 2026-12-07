@@ -216,6 +216,15 @@ rungs1(H, #{body := Body, canvas := C, box := Box, right := Right,
 
 %% An object's bindings and its values.
 head(_H, _Body, _BS, #{binds := none}) -> ok;
+head(H, Body, BS, #{binds := sim, src := F, sim := On, vars := Vars}) ->
+    T = candid_wx:text(H, Body, flat(["simulation ", filename:basename(F),
+				      case On of
+					  true -> " -- runs with the program";
+					  false -> " -- off"
+				      end]),
+		       {136, 170, 187}),
+    wxSizer:add(BS, T, [{flag, ?wxBOTTOM}, {border, 8}]),
+    vals(H, Body, BS, "v_", none, Vars, rung);
 head(H, Body, BS, Tab = #{binds := {M, Bs}, vars := Vars, prefix := P}) ->
     T = candid_wx:text(H, Body, flat(["#", M, " ", maps:get(name, Tab), " ",
 				      lists:join("  ", [csp_code:bind(B) || B <- Bs])]),

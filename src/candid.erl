@@ -25,7 +25,7 @@
 -export([start/0, start/2]).
 -export([run/2, run/3, run_ui/2, run_ui/3]).
 -export([frac/2, drivable/2, shorten/1, priv_dir/0]).  % for the renderers
--export([widgets/1, rgb565/1, hue/1]).   % tests, introspection
+-export([widgets/1, sim_writes/1, driven/2, csp_files/1, sim/1, sim_bar/2, sim_own/1, rgb565/1, hue/1]).   % tests, introspection
 -export([plots/1, eng/2, period/0, keep/2, rows/1, rows/3]). % tests
 -export([looks/1, colour/3, warn_annotations/1]).    % tests, introspection
 -export([tab_event/2, tabs/1, target_text/0, node_file/1]).  % tests
@@ -114,7 +114,8 @@ render(U, Where, File, Side0) ->
     candid_log:add(maps:get(log, Side), note, "--- " ++ shorten(File)),
     Root = ui(U, clear, [Where]),
     case candyspeak:parse(File) of
-	{ok, Ast} ->
+	{ok, Ast0} ->
+	    Ast = driven(Ast0, sim_writes(File)) ++ sim_own(File),
 	    build(U, Where, Root, File, widgets(Ast), Ast, Side);
 	_Error ->
 	    %% candyspeak said why, on this process's output: in the log.
@@ -467,6 +468,116 @@ pick(File) ->
 %% A declaration inside a #module is a widget PER OBJECT, named as csp dumps it:
 %% cpx_m.csp's `#analog P out 9:0' in Pixel is ten pixels p0.P .. p9.P. Taken
 %% from the template it was one pixel called P that nothing ever wrote.
+%%% ------------------------------------------------------------ the simulation
+%%%
+%%% hiss.csp's world is hiss.sim.csp beside it, when there is one: csp runs it
+%%% with the program (--sim), writing the program's inputs and reading its
+%%% outputs. An input it writes is the WORLD's, not the hand's, so the panel
+%%% shows it as an output: a lamp, a meter. Not a chooser entry of its own.
+%%%
+%%% The bar's sim group loads another (sim=load=Path), switches it off and on
+%%% (sim=toggle) -- off it is still a tab, not run -- and unloads it
+%%% (sim=unload), and the file beside is not taken again. Kept per program
+%%% for the session; each change starts csp again, with or without it.
+
+%% none | {SimFile, On}
+sim(File) ->
+    case maps:find(File, sims()) of
+	{ok, S} -> S;
+	error ->
+	    Sim = filename:rootname(File) ++ ".sim.csp",
+	    case filelib:is_regular(Sim) andalso not lists:suffix(".sim.csp", File) of
+		true -> {Sim, true};
+		false -> none
+	    end
+    end.
+
+sims() ->
+    case get(candid_sims) of
+	undefined -> #{};
+	M -> M
+    end.
+
+set_sim(File, S) -> put(candid_sims, maps:put(File, S, sims())), ok.
+
+%% The simulation csp runs: a loaded one that is on.
+sim_of(File) ->
+    case sim(File) of
+	{Sim, true} -> Sim;
+	_ -> none
+    end.
+
+%% sim=...: the simulation as the bar says. new | same.
+sim_bar(File, "load=" ++ Path0) ->
+    Path = filename:absname(Path0, filename:dirname(File)),
+    case filelib:is_regular(Path) of
+	true -> set_sim(File, {Path, true}), new;
+	false -> {error, "no such simulation: " ++ Path}
+    end;
+sim_bar(File, "toggle") ->
+    case sim(File) of
+	{Sim, On} -> set_sim(File, {Sim, not On}), new;
+	none -> same
+    end;
+sim_bar(File, "unload") ->
+    case sim(File) of
+	none -> same;
+	_ -> set_sim(File, none), new
+    end;
+sim_bar(_File, _) -> same.
+
+%% What csp is started with: the program, and its world if it has one.
+csp_files(File) ->
+    case sim_of(File) of
+	none -> [File];
+	Sim -> ["--sim=" ++ Sim, File]
+    end.
+
+%% The names the simulation writes -- `FloorSens[2]' as `FloorSens'.
+sim_writes(File) ->
+    case sim_of(File) of
+	none -> [];
+	Sim ->
+	    try candyspeak:parse(Sim) of
+		{ok, Ast} ->
+		    lists:usort([N || {rule, _, As, _} <- Ast, {_, _, T, _} <- As,
+				      N <- [target_name(T)], N =/= none]);
+		_ -> []
+	    catch _:_ -> []
+	    end
+    end.
+
+%% The simulation's own pins and what it says of them: a door that sticks is
+%% a button of the world's, beside the program's.
+sim_own(File) ->
+    case sim_of(File) of
+	none -> [];
+	Sim ->
+	    try candyspeak:parse(Sim) of
+		{ok, Ast} -> [D || D <- Ast, lists:member(element(1, D),
+							  [digital, analog, annotate])];
+		_ -> []
+	    catch _:_ -> []
+	    end
+    end.
+
+target_name({field, _, {'WORD', _, N}}) -> N;
+target_name({field, _, {index, _, {'WORD', _, N}, _}}) -> N;
+target_name(_) -> none.
+
+%% The program with every input the simulation writes turned round.
+driven(Ast, []) -> Ast;
+driven(Ast, Names) ->
+    [case D of
+	 {K, Ln, W = {'WORD', _, N}, A, R, Opts, X}
+	   when (K =:= digital orelse K =:= analog) ->
+	     case lists:member(N, Names) andalso proplists:get_value(dir, Opts) =:= in of
+		 true -> {K, Ln, W, A, R, [{dir, out} | proplists:delete(dir, Opts)], X};
+		 false -> D
+	     end;
+	 _ -> D
+     end || D <- Ast].
+
 widgets(Ast) ->
     Ann = annotations(Ast),
     {Main, Mods} = csp_code:split(Ast),
@@ -559,7 +670,9 @@ ann_value(V)                 -> V.
 		   "trace",
 		   %% a keypad: its buttons and their grid, said on the group's own
 		   %% name, and on a button the group it belongs to
-		   "buttons", "layout", "group"]).
+		   "buttons", "layout", "group",
+		   %% an array's row: empty cells before its first element
+		   "offset"]).
 
 %% Keys that are about ONE signal: said on `*' they would make every widget
 %% the same kind, or give them all one label. Never inherited from `*'.
@@ -662,11 +775,21 @@ collect(D, Acc, Bufs) ->
 	W                  -> [W | Acc]
     end.
 
+%% An input is a PUSH: pressed while held, as a button is. One that should
+%% stay where it was put -- a switch, a door that is closed, one hand of two --
+%% says `#annotate panel X kind=toggle'.
 widget({digital, _Ln, {'WORD', _, Name}, scalar, _Res, Opts, _Expr}, _B) ->
     case proplists:get_value(dir, Opts) of
-	in -> {toggle, Name, 1};
+	in -> {push, Name, 1};
 	_  -> {lamp, Name, 1}       % out, inout: show it
     end;
+%% An array of them: a widget per element, by its subscript (`UBtn[2]'), as
+%% an analog array has -- the panel writes it as `> UBtn[2] = 1'.
+widget({digital, Ln, W, {array_size, _, Size}, Res, Opts, Expr}, B) ->
+    {'WORD', _, Name} = W,
+    [widget({digital, Ln, {'WORD', Ln, Name ++ "[" ++ integer_to_list(I) ++ "]"},
+	     scalar, Res, Opts, Expr}, B)
+     || I <- lists:seq(0, width(Size) - 1)];
 %% Analog carries its WIDTH in the resolution slot, so the control's range is
 %% derived too -- a :10 in is a 0..1023 slider, a :16 out a full-scale meter.
 %% PORT 9 is special: it is the CPX pixel strip, where the 16 bits are an
@@ -1129,9 +1252,15 @@ rows(Rest, Looks, Ann) ->
     {Out, _} =
 	lists:foldl(
 	  fun(W = {_, N, _}, {Acc, Done}) ->
-		  case maps:find(N, Of) of
-		      error -> {[{W, maps:get(N, Looks)} | Acc], Done};
-		      {ok, Id} ->
+		  case {maps:find(N, Of), cell_of(W)} of
+		      {error, {Base, _}} ->
+			  case lists:member({strip, Base}, Done) of
+			      true -> {Acc, Done};
+			      false -> {[strip(Base, Rest, Looks, Ann) | Acc],
+					[{strip, Base} | Done]}
+			  end;
+		      {error, none} -> {[{W, maps:get(N, Looks)} | Acc], Done};
+		      {{ok, Id}, _} ->
 			  case lists:member(Id, Done) of
 			      true  -> {Acc, Done};
 			      false -> {[group(Id, Gs, Rest, Looks, Ann) | Acc],
@@ -1140,6 +1269,38 @@ rows(Rest, Looks, Ann) ->
 		  end
 	  end, {[], []}, Rest),
     lists:reverse(Out).
+
+%% An array's buttons and lamps, small enough for a row of them.
+cell_of({K, N, _}) when K =:= push; K =:= toggle; K =:= lamp; K =:= action ->
+    element_of(N);
+cell_of(_) -> none.
+
+%% An array's widgets, `B[0]' ... `B[n-1]': {Base, K}, or none.
+element_of(N) ->
+    case string:split(N, "[") of
+	[Base, Ix] ->
+	    case string:to_integer(Ix) of
+		{K, "]"} when K >= 0 -> {Base, K};
+		_ -> none
+	    end;
+	_ -> none
+    end.
+
+%% An array as one row: its name, then its elements side by side, buttons and
+%% lamps all one size -- arrays one above another stand in columns. On the
+%% array's own annotation, offset=N leaves N empty cells first: DBtn[0] is
+%% the second floor's, so `#annotate panel DBtn offset=1' puts it under
+%% UBtn[1]; label= names the row.
+strip(Base, Rest, Looks, Ann) ->
+    Kv = maps:get(Base, Ann, #{}),
+    Off = case string:to_integer(to_text(maps:get("offset", Kv, "0"))) of
+	      {O, ""} when O >= 0 -> O;
+	      _ -> 0
+	  end,
+    Cells = lists:sort([{K, {W, maps:get(N, Looks)}}
+			|| W = {_, N, _} <- Rest, {B, K} <- [cell_of(W)], B =:= Base]),
+    {strip, #{id => Base, label => to_text(maps:get("label", Kv, Base)),
+	      cells => lists:duplicate(Off, gap) ++ [C || {_, C} <- Cells]}}.
 
 %% [{Id, [Name]}]: every group named by buttons= or by a member's group=.
 groups(Rest, Ann) ->
@@ -1257,9 +1418,10 @@ build(U, Where, Root, File, Widgets0, Ast, Side = #{chat := Chat, log := Log}) -
 			  access => access(Shown),
 			  %% the ladder is the editor, on the desktop and in a browser
 			  editor => true,
+			  sim => sim(File),
 			  edit_at => maps:get(edit_at, Side, none)}),
     csp_solve:file(maps:get(solve, Side, undefined), File),
-    {ok, Link} = csp_link:open(target(), csp_exe(), [File]),
+    {ok, Link} = csp_link:open(target(), csp_exe(), csp_files(File)),
     erlang:send_after(period(), self(), tick),
     TraceBox = maps:get(trace_box, P),
     S0 = #{trace_box => TraceBox, code => Code, run => Run},
@@ -1327,7 +1489,7 @@ retarget(U, Link, S, Text) ->
 	    flush(),
 	    put(candid_target, T),
 	    put(candid_target_text, Text),
-	    {ok, Link1} = csp_link:open(T, csp_exe(), [maps:get(file, S)]),
+	    {ok, Link1} = csp_link:open(T, csp_exe(), csp_files(maps:get(file, S))),
 	    {Link1, start_mode(U, Link1, maps:remove(seen, S#{last := #{}}))};
 	{error, Why} ->
 	    show_link(U, S, Why),
@@ -1682,7 +1844,7 @@ wait_for_pick(U, Where, File, W) ->
 				true -> render(U, Where, File, Side);
 				false ->
 				    {ok, L} = csp_link:open(target(), csp_exe(),
-							    [File]),
+							    csp_files(File)),
 				    Again(W#{link => L})
 			    end
 		    end;
@@ -2004,6 +2166,24 @@ act_ui(U, Link, S, {bar, "target=" ++ Text}) ->
 act_ui(U, Link, S, {bar, "log=toggle"}) ->
     candid_log:toggle(maps:get(log, S)),
     loop(U, Link, S);
+%% The simulation: load... asks the renderer for a file, the rest is
+%% sim_bar/2. A change starts the program again, with its world or without.
+act_ui(U, Link, S = #{file := File}, {bar, "sim=load"}) ->
+    case ui(U, open_file, [filename:dirname(File)]) of
+	{ok, Sim} -> act_ui(U, Link, S, {bar, "sim=load=" ++ Sim});
+	_ -> loop(U, Link, S)
+    end;
+act_ui(U, Link, S = #{file := File}, {bar, "sim=" ++ What}) ->
+    case sim_bar(File, What) of
+	new ->
+	    csp_link:close(Link),
+	    flush(),
+	    render(U, maps:get(where, S), File, side(S));
+	same -> loop(U, Link, S);
+	{error, Why} ->
+	    candid_log:add(maps:get(log, S), error, Why),
+	    loop(U, Link, S)
+    end;
 %% The code view's values folded or not: the renderer did it; kept here.
 act_ui(U, Link, S, {code, "values=" ++ How}) ->
     set_pref(values, How),
@@ -2384,7 +2564,8 @@ available(Current) ->
 csp_in(Dir) ->
     case file:list_dir(Dir) of
 	{ok, Fs} -> [filename:join(Dir, F) || F <- Fs,
-					      filename:extension(F) =:= ".csp"];
+					      filename:extension(F) =:= ".csp",
+					      not lists:suffix(".sim.csp", F)];
 	_        -> []
     end.
 

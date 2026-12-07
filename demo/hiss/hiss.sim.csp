@@ -1,0 +1,16 @@
+// Schaktet till hiss.csp: korgen, dörrarna och givarna. Skriver hissens
+// ingångar, läser dess utgångar -- inget annat av den.
+//   csp --sim hiss.sim.csp hiss.csp
+#timer SimT 200 = 1
+#variable Pos = 0          // korgens höjd, 100 per våning
+#variable DoorPos = 0      // 0 stängd .. 10 öppen
+
+SimT = 1 ? timeout(SimT)
+Pos = Pos + 10 - 8 * MotorSlow ? timeout(SimT) && MotorUp && !Brake
+Pos = Pos - 10 + 8 * MotorSlow ? timeout(SimT) && MotorDn && !Brake
+DoorPos = min(DoorPos + 1, 10) ? timeout(SimT) && DoorOpenCmd
+DoorPos = max(DoorPos - 1, 0) ? timeout(SimT) && DoorCloseCmd
+[i=0..5] FloorSens[i] = Pos == 100 * i
+SlowSens = (MotorUp && Pos % 100 >= 70) || (MotorDn && Pos % 100 > 0 && Pos % 100 <= 30)
+DoorClosed = DoorPos == 0
+DoorOpenFull = DoorPos == 10
