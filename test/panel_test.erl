@@ -678,6 +678,17 @@ annotate_check() ->
                        {"L", [lamp, lamp, lamp, lamp]},
                        {slider, "A[0]"}, {slider, "A[1]"}, {toggle, "Jam"}],
            Shape2),
+    %% A program read off a node: /list names a #local by its number, `$1',
+    %% for the image keeps no local's name.
+    ok = file:write_file("/tmp/csp_node_locals.csp",
+                         "#module P\n  #variable In = 3\n  #variable Out = 0\n"
+                         "  #local $1:32 integer\n  #in NORMAL\n    $1=In*2\n"
+                         "    Out=$1+1\n  #end\n#end\n#P p0\n"),
+    {ok, Al} = candyspeak:parse("/tmp/csp_node_locals.csp", [sources]),
+    Vl = csp_code:new({?MODULE, ui}, where, {Al, "/tmp/csp_node_locals.csp"}, #{}, #{}),
+    expect("a program read off a node, its locals by number, parses and has its tabs",
+           [maps:get(name, T) || T <- maps:get(tabs, Vl)] =:= ["main", "p0"],
+           maps:get(tabs, Vl)),
     expect("an impossible kind is refused, derived kind stands",
 	   [K || {K, "B", _} <- candid:widgets(A2)] =:= [push],
 	   candid:widgets(A2)),
@@ -763,7 +774,60 @@ varp_model_check() ->
 			 " --trace false " ++ V5 ++ " 2>&1 | tail -1"),
 	    expect("a counter at 255 still has a next step",
 		   Has(Out, "% 1"), Out)
-    end.
+    end,
+
+    %% arrays are one name per element; a shift by a variable of few values,
+    %% ~ and a % of a value that may be negative are translated
+    {_, Ta} = Gen("arrays",
+		  "#digital U[3] in 1..3\n#digital L out 8\n#variable F:2 = 0\n"
+		  "#variable B = 0\n#variable M = 0\n#variable P = -20\n"
+		  "#variable R = 0\nL = U[2] || U\nB = 1 << F\n"
+		  "M = 0x3F & ~((2 << F) - 1)\nR = P % 100\nP = P + 7\n", []),
+    expect("arrays, a shift by F:2, ~ and a signed % are all translated",
+	   Has(Ta, "U_0:1, U_1:1, U_2:1") andalso Has(Ta, "(U_2) != 0") andalso
+	   Has(Ta, "(F) == 0 ?") andalso Has(Ta, "wrap(-(P), 32/unsigned)") andalso
+	   not Has(Ta, "u_free"), Ta).
+
+%% `{sim, File}': the simulation beside the program is its world. What it
+%% writes of the program's inputs follows it; its rules run in every state.
+%% `!Seen || At' is false in a world where At can drop, and true in one where
+%% the car only climbs.
+varp_world_check(Sh) ->
+    P = "/tmp/csp_varp_world.csp", S = "/tmp/csp_varp_world.sim.csp",
+    ok = file:write_file(P, "#digital At in 1\n#digital Motor out 2\n"
+			 "#variable Seen:1 = 0\n#states RUN\n"
+			 "#in INIT\n  State = RUN\n#end\n"
+			 "#in RUN\n  Motor = !At\n  Seen = 1 ? At\n#end\n"
+			 "#annotate varp invariant \"!Seen || At\"\n"),
+    ok = file:write_file(S, "#variable Pos = 0\n"
+			 "Pos = min(Pos + 1, 10) ? Motor\nAt = Pos >= 3\n"),
+    {ok, M0} = candyspeak_varp:model(P, []),
+    {ok, M1} = candyspeak_varp:model(P, [{sim, S}]),
+    T1 = lists:flatten(maps:get(text, M1)),
+    expect("with the world, At is no longer an input and the header says so",
+	   lists:member("At", maps:get(inputs, M0)) andalso
+	   not lists:member("At", maps:get(inputs, M1)) andalso
+	   string:find(T1, "// WORLD: csp_varp_world.sim.csp") =/= nomatch, T1),
+    expect("the world's rules run in every state, not only INIT and NORMAL",
+	   string:find(T1, "(St == INIT or St == NORMAL) and (Motor") =:= nomatch,
+	   T1),
+    Inv = "--property csp_varp_world_invariant",
+    R0 = candyspeak_varp:prove(M0, Inv, 6, 30, Sh),
+    expect("without the world At may drop: a trace", element(1, R0) =:= found, R0),
+    R1 = candyspeak_varp:prove(M1, Inv, 6, 30, Sh),
+    expect("in the world the car only climbs: proved", element(1, R1) =:= proved, R1),
+    Q = csp_solve:parse("invariant !Seen || At\n"),
+    Nil = fun(_) -> ok end, Nil2 = fun(_, _) -> ok end,
+    [{_, _, _, C0, A0, _}] = csp_solve:run(P, Q, {6, 30}, Nil, Nil2, none),
+    [{_, _, _, C1, A1, _}] = csp_solve:run(P, Q, {6, 30}, Nil, Nil2, S),
+    expect("the solver's pane: broken alone, holds in the world it names",
+	   C0 =:= "bad" andalso C1 =:= "ok" andalso
+	   string:find(A1, "-- in csp_varp_world.sim.csp") =/= nomatch andalso
+	   string:find(A0, "-- in") =:= nomatch, {C0, A0, C1, A1}),
+    Eb = candyspeak_varp:model(P, [{sim, P}]),
+    expect("a simulation may not declare the program's names",
+	   element(1, Eb) =:= error andalso
+	   element(1, element(2, Eb)) =:= sim_declares, Eb).
 
 %% `#annotate varp <kind> "candyspeak expression"': parsed by candyspeak,
 %% translated as a guard, and an error when the model cannot say it.
@@ -1092,6 +1156,7 @@ model_check() ->
 	    R1 = Ask(1),
 	    expect("...but not within one step", element(1, R1) =:= none, R1),
 	    prove_check(Sh),
+	    varp_world_check(Sh),
 	    shift_check(Sh),
 	    timer_check(Sh),
 	    shift_ops_check(Sh),
@@ -1330,21 +1395,25 @@ Kitchen = 0
 	   =/= nomatch, maps:get(text, Ma)).
 
 %% A shift by a constant of a value that cannot be negative is varp's own
-%% shift; by a variable, it is not translated.
+%% shift; by a variable of few values, one such shift per value; by one that
+%% can be anything, it is not translated.
 shift_ops_check(Sh) ->
     F = "/tmp/csp_varp_shl.csp",
     ok = file:write_file(F, "#analog In:4 unsigned 0\n"
 			 "#variable Y:8 unsigned = 0\n#variable Z:8 unsigned = 0\n"
 			 "#variable B:1 unsigned = 0\n#variable N:8 unsigned = 0\n"
 			 "Y = (In << 3) + 1\nZ = Y >> 2\nB = (Y >> 3) & 1\n"
-			 "N = Y << In\n"),
+			 "#variable W = 0\n#variable V = 0\n"
+			 "N = Y << In\nW = W + In\nV = 1 << W\n"),
     {ok, M} = candyspeak_varp:model(F, [{reach, "Z' == 30 && B'"}]),
     T = lists:flatten(maps:get(text, M)),
     R = candyspeak_varp:bmc(maps:get(text, M), "--timeout 30 bmc --property "
 			    "csp_varp_shl_reach --k-max 4", Sh),
-    expect("shifts by a constant are modelled, by a variable not",
+    expect("shifts by a constant and by In:4 are modelled, by any W not",
 	   string:find(T, "((In) << 3)") =/= nomatch andalso
-	   maps:get(free, M) =:= ["N"] andalso
+	   string:find(T, "(In) == 15 ?") =:= nomatch andalso
+	   string:find(T, "(In) == 14 ?") =/= nomatch andalso
+	   maps:get(free, M) =:= ["V"] andalso
 	   element(1, R) =:= found andalso element(2, R) =:= 2, {R, T}).
 
 %% Timers in the model: a period a rule writes is a state of its own, and a

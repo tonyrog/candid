@@ -1421,6 +1421,7 @@ build(U, Where, Root, File, Widgets0, Ast, Side = #{chat := Chat, log := Log}) -
 			  sim => sim(File),
 			  edit_at => maps:get(edit_at, Side, none)}),
     csp_solve:file(maps:get(solve, Side, undefined), File),
+    csp_solve:world(maps:get(solve, Side, undefined), sim_of(File)),
     {ok, Link} = csp_link:open(target(), csp_exe(), csp_files(File)),
     erlang:send_after(period(), self(), tick),
     TraceBox = maps:get(trace_box, P),

@@ -41,7 +41,7 @@
 #variable UpReq:6 = 0
 #variable DnReq:6 = 0
 #variable ParkReq:6 = 0
-#variable Floor = 0        // senast passerade/aktuella våning 0..5
+#variable Floor:3 = 0      // senast passerade/aktuella våning 0..5
 #variable Dir = 0          // 1 upp, -1 ner, 0 ingen
 #variable Slowing:1 = 0
 #timer DwellT 4000

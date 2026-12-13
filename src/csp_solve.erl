@@ -31,8 +31,8 @@
 
 -module(csp_solve).
 
--export([start/2, file/2, toggle/1]).
--export([run/3, parse/1, queries/3]).          % the tests
+-export([start/2, file/2, world/2, toggle/1]).
+-export([run/3, run/6, parse/1, queries/3]).          % the tests
 -export([time_label/1]).                        % the panes
 
 -define(K, 10).
@@ -49,13 +49,18 @@ start(U, Panel) ->
 file(undefined, _File) -> ok;
 file(S, File) -> S ! {file, File}, ok.
 
+%% The simulation candid runs beside it, or none: the world a proof is made
+%% in (candyspeak_varp's `{sim, File}'), as the bar's sim group has it.
+world(undefined, _Sim) -> ok;
+world(S, Sim) -> S ! {world, Sim}, ok.
+
 toggle(undefined) -> ok;
 toggle(S) -> S ! toggle, ok.
 
 init(U, Panel) ->
     Pane = cui(U, pane, ["solver", ?KS, ?K, ?TIMEOUTS, ?TIMEOUT]),
     loop(#{ui => U, pane => Pane, panel => Panel, shown => false,
-	   file => none, results => [], worker => none,
+	   file => none, world => none, results => [], worker => none,
 	   queries => queries()}).
 
 cui({M, H}, F, A) -> apply(M, F, [H | A]).
@@ -66,6 +71,10 @@ loop(S = #{ui := {M, _}, pane := Pane}) ->
     receive
 	{file, File} ->
 	    loop(results(stop(switch(S, File)), []));
+	{world, W} when W =:= map_get(world, S) ->
+	    loop(S);
+	{world, W} ->
+	    loop(results(stop(S#{world := W}), []));
 	toggle ->
 	    loop(show(S, not maps:get(shown, S)));
 	{csp_solve_done, W, Results} when W =:= map_get(worker, S) ->
@@ -188,7 +197,8 @@ prove(S0, Text, K, T) ->
 			   Me = self(),
 			   Rs = run(File, parse(Text), {K, T},
 				    fun(Rs) -> Self ! {csp_solve_line, Me, Rs} end,
-				    fun(N, P) -> Self ! {csp_solve_progress, Me, N, P} end),
+				    fun(N, P) -> Self ! {csp_solve_progress, Me, N, P} end,
+				    maps:get(world, S)),
 			   Self ! {csp_solve_done, Me, Rs}
 		   end),
     pui(S, busy, [true]),
@@ -251,16 +261,26 @@ run(File, Lines, K) -> run(File, Lines, K, fun(_) -> ok end, fun(_, _) -> ok end
 run(File, Lines, K, Said, Prog) when is_integer(K) ->
     run(File, Lines, {K, ?TIMEOUT}, Said, Prog);
 run(File, Lines, KT, Said, Prog) ->
+    run(File, Lines, KT, Said, Prog, none).
+
+%% World: the simulation every model is made with, or none. An answer made in
+%% it says so -- it holds there, not in every world.
+run(File, Lines, KT, Said, Prog, World) ->
+    In = fun(A, Ki) when World =/= none, Ki =/= "assume", Ki =/= "faults",
+			 Ki =/= error ->
+		 A ++ " -- in " ++ filename:basename(World);
+	    (A, _) -> A
+	 end,
     {Rs, _} = lists:foldl(
 		fun(L, {Acc, As}) ->
 			Tell = fun(P) -> Prog(element(1, L), P) end,
 			Tell(#{}),
 			{{N, Ki, T, C, A, Tr}, As1} = one(File, L, KT, As, Tell),
-			R = {N, Ki, T, C, lists:flatten(A), Tr},
+			R = {N, Ki, T, C, In(lists:flatten(A), Ki), Tr},
 			Acc1 = Acc ++ [R],
 			Said(Acc1),
 			{Acc1, As1}
-		end, {[], []}, Lines),
+		end, {[], [{world, W} || W <- [World], W =/= none]}, Lines),
     Rs.
 
 one(_File, {N, error, Why}, _K, As, _Tell) ->
@@ -311,7 +331,8 @@ one(File, {N, "reach", T}, KT = {K, _}, As, Tell) ->
 
 model(File, Goal, As) ->
     Fs = [{fault_max, F} || {faults, F} <- As],
-    try candyspeak_varp:model(File, [{reach, Goal}, {params, fixed},
+    try candyspeak_varp:model(File, [{sim, W} || {world, W} <- As] ++
+				  [{reach, Goal}, {params, fixed},
 				     {cycle_assumes, [A || A <- As, is_list(A)]}] ++
 				  lists:sublist(lists:reverse(Fs), 1))
     catch throw:Why -> {error, Why}
