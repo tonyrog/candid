@@ -10,6 +10,7 @@
 -module(csp_code_wx).
 
 -include_lib("wx/include/wx.hrl").
+-include("candid.hrl").
 
 -export([zoom_at/5, wheel/4, ops/1, ops/3, paint_ops/3]).   % the tests, the bench
 -export([new/4, metrics/2, shown/3, rungs/6, draw/3, paint/4, answer/5]).
@@ -76,7 +77,8 @@ new1(H, Where, Tabs, #{colours := Colours}) ->
 			     fun() -> candid_wx:text(H, TabsP, "", {200, 200, 200}) end),
     wxSizer:add(Bar1, EdS, [{flag, ?wxALIGN_CENTER_VERTICAL}]),
     Btns =:= [] orelse wxSizer:add(Col, Bar, [{flag, ?wxTOP bor ?wxEXPAND}, {border, 4}]),
-    wxSizer:add(BoxS, Canvas, []),
+    %% two pixels of Box round it: the frame that says the keys are here
+    wxSizer:add(BoxS, Canvas, [{flag, ?wxALL}, {border, 2}]),
     wxSizer:add(wxWindow:getSizer(Right), Box, [{proportion, 1}, {flag, ?wxEXPAND}]),
     wxWindow:hide(Box),
     %% A trace from the solver (csp_solve): what it is, and the step tool.
@@ -298,8 +300,15 @@ canvas(H, Parent, Right) ->
 					  ets:delete(Ids, code_press),
 					  wxEvent:skip(O)
 				  end}]),
+    Idle = wxWindow:getBackgroundColour(Parent),
     [wxPanel:connect(C, Ev, [{callback,
                               fun(_E, O) ->
+                                      wxWindow:setBackgroundColour(
+                                        Parent, case Ev of
+                                                    set_focus -> ?FOCUS_RGB;
+                                                    kill_focus -> Idle
+                                                end),
+                                      wxWindow:refresh(Parent),
                                       Pid ! {candid_wx, {code, case Ev of
                                                                    set_focus -> "focus=on";
                                                                    kill_focus -> "focus=off"

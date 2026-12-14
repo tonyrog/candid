@@ -3,26 +3,33 @@
 %%% terminal; the tests read them as text.
 %%%
 %%% The cursor is on a contact of a rung (a line number and a path in its
-%%% tree). Keys:
+%%% tree). The keys are commands (caned_keys names them; the defaults here):
 %%%
 %%%   ← →        the contact before, after      ↑ ↓   the rung above, below
 %%%   ⇧← ⇧→      select from here on            Tab ⇧Tab  the next, the last cell
-%%%   PgUp PgDn  a page up, down (`page' rows)  Home End  the first, the last line
-%%%   Insert     a new rung after (as o)        (rung_start, rung_end: the first
-%%%                                              contact, the coil -- Emacs's C-a C-e)
+%%%   PgUp PgDn  a page up, down (`page' rows)  C-Home C-End  the first, the last line
+%%%   Home End   the first contact, the coil (rung_start, rung_end)
 %%%
-%%% The coil is the last stop to the right (its path `coil'): ⏎ writes it --
-%%% the target of `X = <condition>', the assignments of the rest. A selection
-%%% that takes the coil is the whole rule: copied as its line, cut as it.
-%%%   ⏎ or e     write the contact anew         &     a contact in series
-%%%   |          a branch in parallel           !     normally closed / open
-%%%   x or Del   the contact out                u     undo, ^R redo
-%%%   o O        a new rung after, before       D     the rung out
-%%%   -          the rule off (#disable), on    ⌥↑ ⌥↓ the rule a line up, down
+%%% WRITING is typing: a letter, a digit, `(' `_' `"' `~' on a contact or the
+%%% coil writes it anew, beginning with that character (`!' too, on a hole);
+%%% F2 or a double click writes it as it is. Leaving the cell takes what is
+%%% written -- see WRITING A CELL below -- so there is no ⏎ between cells.
+%%%
+%%% The coil is the last stop to the right (its path `coil'): the target of
+%%% `X = <condition>', the assignments of the rest. A selection that takes
+%%% the coil is the whole rule: copied as its line, cut as it.
+%%%   ⏎          a new rung after (⇧⏎ before)   Insert  a new rung after too
+%%%   &          a contact in series            |     a branch in parallel
+%%%   !          normally closed / open         Del   the contact out
+%%%   C-z C-y    undo, redo                     C-d   the rung again under it
+%%%   C-k        the rung out                   ⌥↑ ⌥↓ the rule a line up, down
+%%%   -          the rule off (#disable), on    (C-- too)
 %%%   Space      the next rung (on an object's line: open, close it)
 %%%   #          a new line after: a declaration, #module ..., written in
 %%%              the status line (not in patch mode)
-%%%   s          save                           q     quit (Q: unsaved too)
+%%%   C-s        save                           C-q   quit (again: unsaved too)
+%%%   C-f        find (see FIND below)          F3 ⇧F3 the next, the one before
+%%%   *          on a contact or coil: every line its name is on
 %%%
 %%% The number left of a rung is its RULE number, csp's -- what #disable
 %%% takes -- not its line; ✕ after it: off. It is the rule's handle:
@@ -31,25 +38,27 @@
 %%% line To.
 %%%
 %%% A comment (caned_doc) is a stop of the cursor too, as a rung is:
-%%%   /          a new comment above            ⏎ or e  write it
-%%%   D x Del    the comment out                ⌥↑ ⌥↓   it a line up, down
+%%%   /          a new comment above            ⏎ or F2 write it
+%%%   C-k Del    the comment out                ⌥↑ ⌥↓   it a line up, down
 %%% Writing a comment, the text is shown broken as it will be saved;
 %%% ⇧⏎ (^J) starts a new line, ⏎ takes it, Esc leaves it as it was.
 %%%
 %%% A declaration (any statement that is no rule or comment) is a CARD: its
 %%% fields (caned_decl:segs/1) side by side, the cursor on one of them
 %%% ({seg, I}):
-%%%   ← →        the field before, after        ⏎ or e  write it
+%%%   ← →        the field before, after        ⏎ or F2 write it
 %%%   +          an option, a width, a transport onto it
-%%%   x Del      an option (a width, ...) off   D       the line out
+%%%   Del        an option (a width, ...) off   C-k     the line out
+%%%   -          a varp or panel annotation off (commented out), on again;
+%%%              {dclick, Ln, handle} on its number cell too
 %%% Writing a field, the status line shows what it can be (caned_menu): Tab
 %%% and ↓ put the next choice in, ⇧Tab and ↑ the one before; what is typed
 %%% narrows them. ⏎ takes it when the line still parses as the same kind of
 %%% declaration. The name is not written here: renaming follows its uses.
 %%% Writing a contact, `Name.' and Tab give Name's parts the same way.
 %%%
-%%% EMBEDDED (embedded => true, as candid's code view has it): s does not
-%%% write the file, it is {save, S} for the host to save as it saves; q is
+%%% EMBEDDED (embedded => true, as candid's code view has it): C-s does not
+%%% write the file, it is {save, S} for the host to save as it saves; C-q is
 %%% the host's to do, not the editor's. key/2 then answers {ok, S} | {save, S}.
 %%%
 %%% OBJECTS. An object's line (`#Cnt c0') opens: under it its module's rungs
@@ -84,7 +93,7 @@
 %%% place of the selection, or of the contact under the cursor.
 %%%
 %%% Writing, the rung shows what is typed so far after every key, holes where
-%%% it is not finished (caned_text); ⏎ takes it, Esc leaves it as it was.
+%%% it is not finished (caned_text); leaving takes it, Esc leaves it as it was.
 %%% A new rung asks for its coil first -- a name, the coil that follows its
 %%% condition, or assignments (`B = 1'), done when it holds -- then its
 %%% condition is written: the two are one change, and Esc on either leaves
@@ -93,12 +102,13 @@
 -module(caned_ui).
 
 -export([new/2, new/3, open/1, open/2, key/2, screen/3, plain/3, sel_text/1]).
--export([height/1, all/1, light/2, set_scope/2]).
+-export([height/1, all/1, light/2, set_scope/2, split_found/1]).
 
 -define(HELP, "←→ contact  ↑↓ rung  ⏎ write  & series  | parallel  "
 	"! not  x out  o new  # line  / comment  D out  - off/on  ⌥↑↓ move  u undo  s save  q quit").
 -define(PATCH_ONLY, "patch: only rules added at the end, and rules off and on").
 -define(VIEW_ONLY, "read only: a module from another file").
+-define(NOT_SAVED, "not saved -- C-s saves, C-q again quits anyway").
 
 open(File) -> open(File, edit).
 
@@ -270,13 +280,23 @@ first_leaf(D, Ln) -> hd(caned_tree:leaves(tree(D, Ln))).
 %% Tab going round a menu's choices (complete/3) stops at any other key.
 key(K, S = #{cycle := _}) when K =/= tab, K =/= shift_tab -> key(K, maps:remove(cycle, S));
 key({msg, M}, S) -> {ok, S#{msg := M}};          % what the keys say: `C-x-'
-key(K, S = #{mode := {edit, Text}}) -> edit(K, Text, S);
-key(K, S = #{mode := {edit_coil, Text}}) -> edit_coil(K, Text, S);
+key(K, S = #{mode := {edit, Text, At}}) -> edit(K, Text, At, S);
+key(K, S = #{mode := {edit_coil, Text, At}}) -> edit_coil(K, Text, At, S);
 key(K, S = #{mode := {coil, Text, At}}) -> coil_key(K, Text, At, S);
 key(K, S = #{mode := {stmt, Text, At}}) -> stmt_key(K, Text, At, S);
 key(K, S = #{mode := {declare, N, Near}}) -> declare_key(K, N, Near, S);
 key(K, S = #{mode := {note, Text, At, Where}}) -> note(K, Text, At, Where, S);
 key(K, S = #{mode := {field, Key, Typed, Text, Sel}}) -> field(K, Key, Typed, Text, Sel, S);
+key(K, S = #{mode := {find, Text, Origin}}) -> find_key(K, Text, Origin, S);
+%% FIND: C-f (^F) asks, F3 and ⇧F3 go on; read only, so in every access.
+key(K, S) when K =:= find; K =:= 6 -> start_find(S);
+key(find_next, S) -> find_step(1, S);
+key(find_prev, S) -> find_step(-1, S);
+key($*, S = #{mode := normal}) -> star(S);
+key(esc, S = #{found := _}) -> key(esc, maps:remove(found, S#{msg := ""}));
+%% ⇧⏎ on a rung: a new rung before it, as ⏎ makes one after
+key(newline, S = #{mode := normal, cur := C}) when is_list(C); C =:= coil ->
+    key(new_rung_before, S);
 key(newline, S) -> key(enter, S);
 key(K, S = #{access := patch}) ->
     case patch_ok(K, S) of
@@ -317,7 +337,10 @@ key1({rule, Ln}, S = #{doc := D}) ->
     {ok, maps:remove(free, S#{ln := Ln, cur := first_leaf(D, Ln), sel := {Ln, rule},
 			      msg := "selected: " ++ copy(D, Ln, rule)})};
 key1({dclick, Ln, handle}, S = #{doc := D}) ->
-    switch(S#{ln := Ln, cur := first_leaf(D, Ln), sel := none});
+    case caned_doc:is_annotation(D, Ln) of
+        true -> switch(S#{ln := Ln, cur := {seg, 1}, sel := none});
+        false -> switch(S#{ln := Ln, cur := first_leaf(D, Ln), sel := none})
+    end;
 key1({move, From, To}, S = #{doc := D, ln := Ln, cur := P, undo := Us}) when From =/= To ->
     D1 = caned_doc:move_line(D, From, To),
     Cur = case From of Ln -> P; _ -> first_leaf(D1, To) end,
@@ -366,6 +389,203 @@ key1(K, S = #{sel := {_, _}, clip := C}) when K =:= del; K =:= $x ->
     {ok, S1#{clip := C}};
 key1(K, S) -> key2(K, S).
 
+%%% ------------------------------------------------------------------ find
+%%%
+%%% C-f: `find:' on the status line; every match on the screen marked as
+%%% it is typed, the cursor on the first from where it stood, scrolled to.
+%%% ⏎ stays there, the marks with it until Esc; Esc while typing goes back
+%%% to where it stood. F3 (C-f again) the next, ⇧F3 the one before; C-f on
+%%% nothing typed takes the last search. Small letters find either case, a
+%%% capital only itself. What is matched is the screen's text: a contact's
+%%% name, a card's fields, a comment.
+%%%
+%%% * on a contact or a coil: its name, whole -- every rung it is on.
+
+start_find(S = #{found := F = #{text := T}, ln := Ln, cur := Cur, top := Top}) when T =/= "" ->
+    S1 = find_go(1, false, S),
+    {ok, S1#{mode := {find, T, {Ln, Cur, Top}}, found := F}};
+start_find(S = #{ln := Ln, cur := Cur, top := Top}) ->
+    {ok, S#{mode := {find, "", {Ln, Cur, Top}}, found => #{text => "", word => false},
+	    msg := ""}}.
+
+find_key(esc, _, {Ln, Cur, Top}, S) ->
+    {ok, maps:remove(found, S#{mode := normal, ln := Ln, cur := Cur, top := Top, msg := ""})};
+find_key(enter, "", _, S) -> {ok, maps:remove(found, S#{mode := normal, msg := ""})};
+find_key(enter, Text, _, S) ->
+    {ok, S#{mode := normal, find_last => Text,
+	    msg := "find " ++ Text ++ ": F3 the next, ⇧F3 the one before, Esc clears"}};
+find_key(backspace, "", O, S) -> find_typed("", O, S, "");
+find_key(backspace, Text, O, S) -> find_typed(lists:droplast(Text), O, S, Text);
+find_key(K, "", O, S) when K =:= find; K =:= 6; K =:= find_next ->
+    find_typed(maps:get(find_last, S, ""), O, S, "");
+find_key(K, Text, O, S) when K =:= find; K =:= 6; K =:= find_next ->
+    find_in(Text, O, find_go(1, false, S#{found => #{text => Text, word => false}}));
+find_key(find_prev, Text, O, S) ->
+    find_in(Text, O, find_go(-1, false, S#{found => #{text => Text, word => false}}));
+find_key(C, Text, O, S) when is_integer(C), C >= $\s -> find_typed(Text ++ [C], O, S, Text);
+find_key(_, _, _, S) -> {ok, S}.
+
+find_in(Text, O, S) -> {ok, S#{mode := {find, Text, O}}}.
+
+%% What is typed so far, sought from where the search began.
+find_typed("", O = {Ln, Cur, Top}, S, _) ->
+    {ok, S#{mode := {find, "", O}, found => #{text => "", word => false},
+	    ln := Ln, cur := Cur, top := Top, msg := ""}};
+find_typed(Text, O = {Ln, Cur, Top}, S, _) ->
+    S1 = S#{found => #{text => Text, word => false}, ln := Ln, cur := Cur, top := Top},
+    find_in(Text, O, find_go(1, true, S1)).
+
+find_step(Dir, S = #{found := #{text := T}}) when T =/= "" -> {ok, find_go(Dir, false, S)};
+find_step(Dir, S) ->
+    case maps:get(find_last, S, "") of
+	"" -> {ok, S#{msg := "C-f finds"}};
+	T -> {ok, find_go(Dir, false, S#{found => #{text => T, word => false}})}
+    end.
+
+star(S = #{doc := D, ln := Ln, cur := P}) when Ln > 0 ->
+    Name = case {caned_doc:rung(D, Ln), P} of
+	       {none, _} -> none;
+	       {_, coil} -> first_name(caned_doc:stmt(D, Ln));
+	       {_, Path} when is_list(Path) ->
+		   try first_name(caned_tree:expr(caned_tree:get(tree(D, Ln), Path)))
+		   catch _:_ -> none
+		   end;
+	       _ -> none
+	   end,
+    case Name of
+	none -> {ok, S#{msg := "* on a contact or a coil: where its name is"}};
+	N ->
+	    S1 = find_go(1, false, S#{found => #{text => N, word => true}, find_last => N}),
+	    {ok, S1}
+    end;
+star(S) -> {ok, S}.
+
+first_name({'WORD', _, N}) -> N;
+first_name({rule, _, [{_, _, Tgt, _} | _], _}) -> first_name(Tgt);
+first_name(T) when is_tuple(T) -> first_name(tuple_to_list(T));
+first_name([X | Xs]) ->
+    case first_name(X) of
+	none -> first_name(Xs);
+	N -> N
+    end;
+first_name(_) -> none.
+
+%% The cursor onto the next match, Dir 1 or -1, round the end; Here: the
+%% line it is on counts.
+find_go(Dir, Here, S = #{doc := D, ln := Ln, found := F}) ->
+    Ls = found_lines(S, F),
+    N = length(Ls),
+    case Ls of
+	[] -> S#{msg := "not found: " ++ maps:get(text, F)};
+	_ ->
+	    After = [L || L <- Ls, L > Ln orelse (Here andalso L =:= Ln)],
+	    Before = [L || L <- Ls, L < Ln],
+	    L = case Dir of
+		    1 -> hd(After ++ Ls);
+		    -1 when Before =:= [] -> lists:last(Ls);
+		    -1 -> lists:last(Before)
+		end,
+	    I = index_in(Ls, L),
+	    maps:remove(free, S#{ln := L, cur := cur_for(D, L), sel := none,
+				 msg := maps:get(text, F) ++ ": " ++ integer_to_list(I) ++
+				     "/" ++ integer_to_list(N)})
+    end.
+
+%% The stops (rungs, cards, comments) whose rows have a match on them.
+found_lines(S = #{doc := D}, F) ->
+    {Body, Starts} = body(maps:remove(found, S)),
+    Stops = stops(D),
+    Of = row_lines(Starts),
+    Shown = [L || {I, R} <- lists:enumerate(Body), matches(row_text(R), F) =/= [],
+		  L <- [maps:get(I, Of, none)], is_integer(L)],
+    %% the line as written: what a frame leaves off (`#annotate varp') too
+    Src = [L || {L, T} <- lists:enumerate(maps:get(lines, D)), matches(T, F) =/= []],
+    Lines = lists:usort(Shown ++ Src),
+    lists:usort([stop_of(Stops, L) || L <- Lines]).
+
+%% Row number => the line it shows.
+row_lines(Starts) ->
+    Sorted = lists:keysort(2, maps:to_list(Starts)),
+    Ends = [B - 1 || {_, B} <- tl(Sorted)] ++ [1 bsl 30],
+    maps:from_list(lists:append([[{R, L} || R <- lists:seq(A, min(E, A + 400))]
+				 || {{L, A}, E} <- lists:zip(Sorted, Ends)])).
+
+stop_of(Stops, L) ->
+    case [X || X <- Stops, X =< L] of
+	[] -> hd(Stops ++ [L]);
+	Xs -> lists:last(Xs)
+    end.
+
+row_text(Row) -> lists:append([T || {_, T} <- Row]).
+
+%% Where Text is in Str: [{Col, Len}] -- either case for small letters,
+%% whole names only for a word.
+matches(_Str, #{text := ""}) -> [];
+matches(Str, #{text := T, word := W}) ->
+    Exact = string:lowercase(T) =/= T,
+    Norm = fun(X) -> case Exact of true -> X; false -> string:lowercase(X) end end,
+    S1 = Norm(Str), T1 = Norm(T),
+    N = length(T1),
+    matches(S1, T1, N, W, 0, $\s).
+
+matches([], _, _, _, _, _) -> [];
+matches(Str = [C | Rest], T, N, W, I, Prev) ->
+    case lists:prefix(T, Str) andalso
+	(not W orelse (not word_char(Prev) andalso
+		       not word_char(case lists:nthtail(N, Str) of [X | _] -> X; [] -> $\s end))) of
+	true -> [{I, N} | matches(lists:nthtail(N, Str), T, N, W, I + N, lists:last(T))];
+	false -> matches(Rest, T, N, W, I + 1, C)
+    end.
+
+word_char(C) -> (C >= $a andalso C =< $z) orelse (C >= $A andalso C =< $Z) orelse
+		    (C >= $0 andalso C =< $9) orelse C =:= $_.
+
+%% The rows with the matches marked: a run {{found, Col, Len}, ""} after the
+%% shade, found_cur on the cursor's node -- no width, drawn under the text.
+mark_found(Rows, S = #{found := F, ln := Ln}) ->
+    {_, Starts} = body(maps:remove(found, S)),
+    Of = row_lines(Starts),
+    Stops = stops(maps:get(doc, S)),
+    [case matches(row_text(R), F) of
+	 [] -> R;
+	 Ms ->
+	     K = case maps:get(I, Of, none) of
+		     L when is_integer(L) -> case stop_of(Stops, L) of Ln -> found_cur; _ -> found end;
+		     _ -> found
+		 end,
+	     [B | Rest] = R,
+	     [B | [{{K, C, N}, ""} || {C, N} <- Ms]] ++ Rest
+     end || {I, R} <- lists:enumerate(Rows)];
+mark_found(Rows, _) -> Rows.
+
+%% A row with its marks as runs of their own, for a terminal: the text
+%% under a mark in the mark's colour.
+split_found(Row) ->
+    Ms = [{C, N, K} || {{K, C, N}, ""} <- Row, K =:= found orelse K =:= found_cur],
+    Runs = [R || R = {A, _} <- Row, not is_found(A)],
+    case Ms of
+	[] -> Runs;
+	_ -> split_runs(Runs, 0, Ms)
+    end.
+
+is_found({K, _, _}) -> K =:= found orelse K =:= found_cur;
+is_found(_) -> false.
+
+split_runs([], _, _) -> [];
+split_runs([{A, T} | Rest], X, Ms) ->
+    Pieces = split_text(T, X, Ms, A),
+    Pieces ++ split_runs(Rest, X + length(T), Ms).
+
+split_text("", _, _, _) -> [];
+split_text(T, X, Ms, A) ->
+    In = [K || {C, N, K} <- Ms, X >= C, X < C + N],
+    {Same, Rest} = lists:splitwith(fun({I, _}) ->
+					   ([K || {C, N, K} <- Ms, I >= C, I < C + N] =/= []) =:= (In =/= [])
+				   end, lists:zip(lists:seq(X, X + length(T) - 1), T)),
+    Txt = [Ch || {_, Ch} <- Same],
+    Attr = case In of [K | _] -> K; [] -> A end,
+    [{Attr, Txt} | split_text([Ch || {_, Ch} <- Rest], X + length(Txt), Ms, A)].
+
 %% Read only: moving about, selecting, copying, an object opened or closed.
 view_ok(K) when K =:= left; K =:= right; K =:= up; K =:= down;
                 K =:= shift_left; K =:= shift_right; K =:= page_up;
@@ -379,9 +599,12 @@ view_ok(_) -> false.
 %% In patch mode: what was there is only switched off and on.
 patch_ok(K, S = #{doc := D, ln := Ln}) ->
     Added = fun(L) -> caned_doc:added(D, L) end,
+    Cur = maps:get(cur, S, none),
     case K of
-	_ when K =:= enter; K =:= $e; K =:= $&; K =:= $|; K =:= $!; K =:= $x; K =:= del;
-	       K =:= $D; K =:= cut; K =:= $+ -> Ln > 0 andalso Added(Ln);
+	enter when is_list(Cur); Cur =:= coil -> true;          % a new rung: last
+	_ when K =:= enter; K =:= edit; K =:= $&; K =:= $|; K =:= $!; K =:= del;
+	       K =:= kill_line; K =:= cut; K =:= $+ -> Ln > 0 andalso Added(Ln);
+	C when is_integer(C) -> not starts_text(C) orelse (Ln > 0 andalso Added(Ln));
 	{click, L, add} -> Added(L);
 	{dclick, L, P} when P =/= handle -> Added(L);
 	{move, F, T} -> Added(F) andalso Added(T);
@@ -396,17 +619,29 @@ patch_ok(K, S = #{doc := D, ln := Ln}) ->
 is_rule(Text, #{doc := D}) ->
     element(1, caned_doc:insert_stmt(D, 1, Text)) =:= ok.
 
-%% The rule on the cursor's line off, or on again.
+%% The rule on the cursor's line off, or on again -- or the annotation, which
+%% off is commented out.
 switch(S = #{doc := D, ln := Ln, undo := Us}) when Ln > 0 ->
     Off = not caned_doc:off(D, Ln),
+    What = case caned_doc:is_annotation(D, Ln) of
+	       true -> string:trim(lists:last(caned_doc:out(D#{off := #{}}, Ln)));
+	       false -> copy(D, Ln, rule)
+	   end,
     {ok, S#{doc := caned_doc:set_off(D, Ln, Off), undo := [D | Us], redo := [],
-	    msg := case Off of true -> "off: "; false -> "on: " end ++ copy(D, Ln, rule)}};
+	    msg := case Off of true -> "off: "; false -> "on: " end ++ What}};
 switch(S) -> {ok, S}.
 
 key2({click, Ln, P}, S) ->
     {ok, maps:remove(free, S#{ln := Ln, cur := P, sel := none, msg := ""})};
 key2({scroll, N}, S = #{top := Top}) -> {ok, S#{top := max(1, Top + N), free => true}};
 key2({dclick, Ln, P}, S) -> {ok, start_edit(S#{ln := Ln, cur := P, sel := none})};
+%% A character that begins an expression, on a contact or the coil: written
+%% there at once, in place of what was -- as a spreadsheet's cell.
+key2(C, S = #{ln := Ln, cur := P}) when is_integer(C), Ln > 0, (is_list(P) orelse P =:= coil) ->
+    case starts_text(C) orelse (C =:= $! andalso is_hole(S)) of
+        true -> type_over(C, S#{sel := none, msg := ""});
+        false -> normal(C, maps:without([anchor, free], S#{msg := "", sel := none}))
+    end;
 %% A rectangle over a card or a comment: what is in it is no range of
 %% contacts, so it is a click on the first.
 key2({select, Ln, Ps = [P | _]}, S = #{doc := D}) when is_integer(Ln) ->
@@ -424,7 +659,7 @@ key2(cut, S = #{doc := D, ln := Ln}) when Ln > 0 ->
     case target(S) of
 	{_, rule} ->
 	    Text = copy(D, Ln, rule),
-	    {ok, S1} = normal($D, S#{sel := none}),
+	    {ok, S1} = normal(kill_line, S#{sel := none}),
 	    {ok, S1#{clip := Text, msg := "cut: " ++ Text}};
 	{_, R} ->
 	    T = tree(D, Ln),
@@ -441,14 +676,16 @@ key2({paste, Text}, S = #{doc := D, ln := Ln, access := patch}) when Ln > 0 ->
 	false -> paste_rule(Text, caned_doc:last_line(D), S)
     end;
 key2({paste, Text}, S = #{ln := Ln}) when Ln > 0 -> paste(Text, S);
-key2(K, S = #{ln := 0, doc := D}) when K =:= $o; K =:= $O ->
+key2(K, S = #{ln := 0, doc := D}) when K =:= enter; K =:= new_rung; K =:= new_rung_before ->
     {ok, S#{mode := {coil, "", caned_doc:last_line(D)}, msg := ""}};
 key2({paste, Text}, S = #{ln := 0, doc := D}) -> paste_rule(Text, caned_doc:last_line(D), S);
-key2(K, S = #{ln := 0}) when K =:= $s; K =:= $q; K =:= $Q; K =:= $u; K =:= 18 ->
+key2(K, S = #{ln := 0}) when K =:= save; K =:= quit; K =:= quit_anyway; K =:= undo;
+                              K =:= redo ->
     normal(K, S#{msg := ""});
-key2(_K, S = #{ln := 0}) -> {ok, S#{msg := "no rung in this file -- o makes one"}};
+key2(_K, S = #{ln := 0}) -> {ok, S#{msg := "no rung in this file -- ⏎ makes one"}};
 key2(K, S) when K =:= shift_right; K =:= shift_left -> normal(K, S#{msg := ""});
-key2(K, S) -> normal(K, maps:without([anchor, free], S#{msg := "", sel := none})).
+key2(quit, S) -> normal(quit, maps:without([anchor, free], S#{sel := none}));
+key2(K, S) -> normal(K, maps:without([anchor, free, quit_asked], S#{msg := "", sel := none})).
 
 paste(Text, S = #{doc := D, ln := Ln}) ->
     {R, Rule} = case target(S) of
@@ -533,17 +770,33 @@ normal(left, S)  -> {ok, step(-1, S)};
 normal(K, S) when K =:= shift_right; K =:= shift_left -> {ok, extend(K, S)};
 normal(down, S)  -> {ok, line(1, S)};
 normal(up, S)    -> {ok, line(-1, S)};
-normal(enter, S) -> {ok, start_edit(S)};
-normal($e, S)    -> {ok, start_edit(S)};
-normal(K, S = #{cur := coil}) when K =:= $&; K =:= $|; K =:= $!; K =:= $x; K =:= del ->
-    {ok, S#{msg := "on the coil: ⏎ writes it, ← to the contacts"}};
+%% ⏎: a new rung after this one (⇧⏎ before), its coil asked first. F2 or a
+%% double click writes the cell as it is; a character writes over it.
+normal(enter, S) -> normal(new_rung, S);
+normal(edit, S)  -> {ok, start_edit(S)};
+normal(K, S = #{cur := coil}) when K =:= $&; K =:= $|; K =:= $!; K =:= del ->
+    {ok, S#{msg := "on the coil: F2 writes it, ← to the contacts"}};
 normal($&, S)    -> {ok, add(add_and, S)};
-normal(K, S = #{access := patch, doc := D}) when K =:= $o; K =:= $O ->
+normal(K, S = #{access := patch, doc := D}) when K =:= new_rung; K =:= new_rung_before ->
     {ok, S#{mode := {coil, "", caned_doc:last_line(D)}}};
-normal($o, S = #{ln := Ln}) -> {ok, S#{mode := {coil, "", Ln + 1}}};
-normal($O, S = #{ln := Ln}) -> {ok, S#{mode := {coil, "", Ln}}};
+normal(new_rung, S = #{ln := Ln}) -> {ok, S#{mode := {coil, "", Ln + 1}}};
+normal(new_rung_before, S = #{ln := Ln}) -> {ok, S#{mode := {coil, "", Ln}}};
+%% C-d: the rule again under it, the cursor on the same cell of the copy
+normal(dup_rung, S = #{doc := D, ln := Ln, cur := P, access := A}) ->
+    At = case A of patch -> caned_doc:last_line(D); _ -> Ln + 1 end,
+    case caned_doc:insert_stmt(D, At, copy(D, Ln, rule)) of
+        {ok, D1} ->
+            Cs = cells(D1, At),
+            {ok, (doc_change(D1, S))#{ln := At, sel := none,
+                                       cur := case lists:member(P, Cs) of
+                                                  true -> P;
+                                                  false -> hd(Cs)
+                                              end}};
+        {error, M} -> {ok, S#{msg := M}}
+    end;
 normal($-, S) -> switch(S);
-normal($D, S = #{doc := D, ln := Ln, undo := Us}) ->
+normal(rule_switch, S) -> switch(S);
+normal(kill_line, S = #{doc := D, ln := Ln, undo := Us}) ->
     I = index_in(stops(D), Ln),
     D1 = caned_doc:delete_line(D, Ln),
     S1 = S#{doc := D1, undo := [D | Us], redo := []},
@@ -555,32 +808,33 @@ normal($D, S = #{doc := D, ln := Ln, undo := Us}) ->
 normal($|, S)    -> {ok, add(add_or, S)};
 normal($!, S = #{doc := D, ln := Ln, cur := P}) ->
     {ok, change(caned_tree:negate(tree(D, Ln), P), P, S)};
-normal(K, S = #{doc := D, ln := Ln, cur := P}) when K =:= $x; K =:= del ->
+normal(del, S = #{doc := D, ln := Ln, cur := P}) ->
     T = tree(D, Ln),
     I = index(T, P),
     T1 = caned_tree:delete(T, P),
     {ok, change(T1, nth_leaf(T1, I), S)};
-normal($u, S = #{undo := [D0 | Us], redo := Rs, doc := D}) ->
+normal(undo, S = #{undo := [D0 | Us], redo := Rs, doc := D}) ->
     {ok, fix_cur(S#{doc := D0, undo := Us, redo := [D | Rs]})};
-normal($u, S) -> {ok, S#{msg := "nothing to undo"}};
-normal(18, S = #{redo := [D1 | Rs], undo := Us, doc := D}) ->      % ^R
+normal(undo, S) -> {ok, S#{msg := "nothing to undo"}};
+normal(redo, S = #{redo := [D1 | Rs], undo := Us, doc := D}) ->
     {ok, fix_cur(S#{doc := D1, redo := Rs, undo := [D | Us]})};
-normal(18, S) -> {ok, S#{msg := "nothing to redo"}};
-normal(K, S = #{embedded := true}) when K =:= $q; K =:= $Q -> {ok, S};
-normal($s, S = #{embedded := true}) -> {save, S};
-normal($s, S = #{doc := D, file := F, ln := Ln}) ->
+normal(redo, S) -> {ok, S#{msg := "nothing to redo"}};
+normal(K, S = #{embedded := true}) when K =:= quit; K =:= quit_anyway -> {ok, S};
+normal(save, S = #{embedded := true}) -> {save, S};
+normal(save, S = #{doc := D, file := F, ln := Ln}) ->
     case caned_doc:save(D, F) of
 	ok ->
 	    Ln1 = case Ln of 0 -> 0; _ -> caned_doc:saved_line(D, Ln) end,
 	    {ok, S#{doc := caned_doc:saved(D), ln := Ln1, msg := "saved"}};
 	{error, Why} -> {ok, S#{msg := "not saved: " ++ file:format_error(Why)}}
     end;
-normal($q, S = #{doc := D}) ->
-    case caned_doc:dirty(D) of
-	true  -> {ok, S#{msg := "not saved -- s saves, Q quits anyway"}};
+%% Not saved: the first C-q says so, the second quits anyway.
+normal(quit, S = #{doc := D}) ->
+    case caned_doc:dirty(D) andalso maps:get(quit_asked, S, false) =:= false of
+	true  -> {ok, S#{msg := ?NOT_SAVED, quit_asked => true}};
 	false -> {quit, S}
     end;
-normal($Q, S) -> {quit, S};
+normal(quit_anyway, S) -> {quit, S};
 normal(_, S) -> {ok, S}.
 
 %% The contact Dir steps away, in the order the contacts are drawn; the
@@ -661,12 +915,12 @@ card_key(K, S = #{doc := D, ln := Ln, cur := {seg, I}}) when K =:= left; K =:= r
     N = length(fields(D, Ln)),
     {ok, S#{cur := {seg, max(kw_cell(D, Ln), min(N, I + case K of left -> -1; right -> 1 end))}}};
 %% The keyword: its kind chosen from the kinds, written as one of those.
-card_key(K, S = #{cur := {seg, 0}}) when K =:= enter; K =:= $e ->
+card_key(K, S = #{cur := {seg, 0}}) when K =:= enter; K =:= edit ->
     %% empty: what is typed narrows the kinds, Tab puts one in
     {ok, S#{mode := {field, kw, "", "", 0}, msg := ""}};
-card_key(K, S = #{cur := {seg, 0}}) when K =:= $x; K =:= del ->
+card_key(del, S = #{cur := {seg, 0}}) ->
     {ok, S#{msg := "the kind is changed, not taken off: ⏎"}};
-card_key(K, S = #{doc := D, ln := Ln, cur := {seg, I}}) when K =:= enter; K =:= $e ->
+card_key(K, S = #{doc := D, ln := Ln, cur := {seg, I}}) when K =:= enter; K =:= edit ->
     case lists:nth(I, fields(D, Ln)) of
         {name, _, _} -> {ok, S#{msg := "the name is renamed with its uses -- not yet"}};
         {Key, _, T} -> {ok, S#{mode := {field, Key, "", T, 0}, msg := ""}}
@@ -676,7 +930,7 @@ card_key($+, S = #{doc := D, ln := Ln}) ->
         [] -> {ok, S#{msg := "nothing more goes on this one"}};
         _ -> {ok, S#{mode := {field, add, "", "", 0}, msg := ""}}
     end;
-card_key(K, S = #{doc := D, ln := Ln, cur := {seg, I}}) when K =:= $x; K =:= del ->
+card_key(del, S = #{doc := D, ln := Ln, cur := {seg, I}}) ->
     Fs = fields(D, Ln),
     case lists:nth(I, Fs) of
         {Key, _, _} when Key =:= arr; Key =:= res; Key =:= init; Key =:= transport;
@@ -689,15 +943,19 @@ card_key(copy, S = #{doc := D, ln := Ln}) ->
     {ok, S#{clip := T, msg := "copied: " ++ T}};
 card_key(cut, S = #{doc := D, ln := Ln}) ->
     T = string:trim(caned_doc:line(D, Ln)),
-    {ok, S1} = normal($D, S),
+    {ok, S1} = normal(kill_line, S),
     {ok, S1#{clip := T, msg := "cut: " ++ T}};
 card_key({paste, Text}, S = #{ln := Ln}) ->
     case is_rule(Text, S) of
         true -> paste_rule(Text, Ln + 1, S);
         false -> {ok, S#{msg := "not pasted: a declaration takes a rule after it, no more"}}
     end;
-card_key(K, S) when K =:= shift_left; K =:= shift_right; K =:= $&; K =:= $|; K =:= $!;
-                    K =:= $- ->
+card_key($-, S = #{doc := D, ln := Ln}) ->
+    case caned_doc:is_annotation(D, Ln) of
+        true -> switch(S);
+        false -> {ok, S#{msg := "a declaration: ⏎ writes a field, + adds to it"}}
+    end;
+card_key(K, S) when K =:= shift_left; K =:= shift_right; K =:= $&; K =:= $|; K =:= $! ->
     {ok, S#{msg := "a declaration: ⏎ writes a field, + adds to it"}};
 card_key(K, S) -> key2(K, S).
 
@@ -857,11 +1115,11 @@ re_key(Run, _O) -> Run.
 
 %%% -------------------------------------------------------------- comments
 
-comment_key(K, S = #{doc := D, ln := Ln}) when K =:= enter; K =:= $e ->
+comment_key(K, S = #{doc := D, ln := Ln}) when K =:= enter; K =:= edit ->
     {_, _, _, Ls} = caned_doc:comment_at(D, Ln),
     Text = lists:flatten(lists:join("\n", Ls)),
     {ok, S#{mode := {note, Text, length(Text), {at, Ln}}, msg := ""}};
-comment_key(K, S = #{doc := D, ln := Ln}) when K =:= $D; K =:= $x; K =:= del; K =:= cut ->
+comment_key(K, S = #{doc := D, ln := Ln}) when K =:= kill_line; K =:= del; K =:= cut ->
     {F, L, _, _} = caned_doc:comment_at(D, Ln),
     Text = comment_text(D, Ln),
     S1 = fix_cur(doc_change(caned_doc:delete_lines(D, F, L), S#{sel := none})),
@@ -879,7 +1137,7 @@ comment_key({paste, Text}, S = #{doc := D, ln := Ln}) ->
     end;
 comment_key(K, S) when K =:= left; K =:= right; K =:= shift_left; K =:= shift_right;
                        K =:= $&; K =:= $|; K =:= $!; K =:= $- ->
-    {ok, S#{msg := "a comment: ⏎ writes it, D takes it out"}};
+    {ok, S#{msg := "a comment: ⏎ writes it, C-k takes it out"}};
 comment_key(K, S) -> key2(K, S).
 
 %% The comment as its lines read in the file.
@@ -1049,34 +1307,157 @@ nth_leaf(T, I) ->
 
 start_edit(S = #{doc := D, ln := Ln, cur := coil}) ->
     %% a hole is written over, not after
-    S#{mode := {edit_coil, case caned_doc:coil_text(D, Ln) of "_" -> ""; T -> T end}};
+    T = case caned_doc:coil_text(D, Ln) of "_" -> ""; T0 -> T0 end,
+    S#{mode := {edit_coil, T, length(T)}};
 start_edit(S = #{doc := D, ln := Ln, cur := P}) ->
     Text = case caned_tree:get(tree(D, Ln), P) of
 	       {leaf, {hole, _}} -> "";
 	       N -> caned_tree:text(N)
 	   end,
-    S#{mode := {edit, Text}}.
+    S#{mode := {edit, Text, length(Text)}}.
 
-edit_coil(esc, _Text, S) -> {ok, S#{mode := normal, msg := ""}};
-edit_coil(enter, Text, S = #{doc := D, ln := Ln}) ->
-    case caned_doc:set_coil(D, Ln, string:trim(Text)) of
-	{ok, D1} -> {ok, declare_new((doc_change(D1, S))#{mode := normal})};
-	{error, M} -> {ok, S#{msg := M}}
+%% A character on a cell: the cell written anew, beginning with it.
+type_over(C, S) ->
+    S1 = start_edit(S),
+    {Kind, _, _} = maps:get(mode, S1),
+    key(C, S1#{mode := {Kind, "", 0}}).
+
+%% What begins an expression or a name: typed on a cell, it is written.
+starts_text(C) when C >= $a, C =< $z; C >= $A, C =< $Z; C >= $0, C =< $9 -> true;
+starts_text(C) when C =:= $(; C =:= $_; C =:= $"; C =:= $~ -> true;
+starts_text(C) when C >= 128 -> true;
+starts_text(_) -> false.
+
+is_hole(#{doc := D, ln := Ln, cur := P}) when is_list(P) ->
+    case caned_tree:get(tree(D, Ln), P) of
+	{leaf, {hole, _}} -> true;
+	_ -> false
     end;
-edit_coil(backspace, "", S) -> {ok, S};
-edit_coil(backspace, Text, S) -> {ok, S#{mode := {edit_coil, lists:droplast(Text)}}};
-edit_coil(C, Text, S) when is_integer(C), C >= $\s ->
-    {ok, S#{mode := {edit_coil, Text ++ [C]}, msg := ""}};
-edit_coil(K, Text, S) when K =:= tab; K =:= shift_tab ->
-    {T1, S1} = complete(K, Text, S),
-    {ok, S1#{mode := {edit_coil, T1}}};
-edit_coil(_, _Text, S) -> {ok, S}.
+is_hole(_) -> false.
 
-edit(esc, _Text, S = #{added := {L0, P0}, undo := [D0 | Us]}) ->
+%%% WRITING A CELL. What is typed goes in at the caret (At); the keys move
+%%% it as in a line editor -- ← →, C-a C-e (rung_start, rung_end), Home End,
+%%% M-b M-f a word, Backspace, Del (C-d), C-k to the end. A `(' brings its
+%%% `)', typed over when it comes; Backspace in `()' takes both: a cell's
+%%% parentheses are never left open.
+%%%
+%%% LEAVING the cell takes what is written -- ← at its start, → at its end,
+%%% ↑ ↓, Tab, ⏎ -- made whole by holes where it is not finished (`A &&' is
+%%% `A && _'). Only what is wrong as it stands is refused: the cursor stays
+%%% and the status line says why. Esc leaves the cell as it was. `A && B'
+%%% written in one cell is two contacts when it is taken -- the rung is
+%%% drawn as it parses while it is typed.
+
+%% {text, Text, At} | {leave, Move} | none.
+text_key(C, Text, At) when is_integer(C), C >= $\s ->
+    {B, F} = lists:split(At, Text),
+    case {C, F} of
+	{$(, _} -> {text, B ++ "()" ++ F, At + 1};
+	{$), [$) | _]} -> {text, Text, At + 1};
+	_ -> {text, B ++ [C] ++ F, At + 1}
+    end;
+text_key(backspace, Text, 0) -> {text, Text, 0};
+text_key(backspace, Text, At) ->
+    {B, F} = lists:split(At, Text),
+    case {lists:last(B), F} of
+	{$(, [$) | F1]} -> {text, lists:droplast(B) ++ F1, At - 1};
+	_ -> {text, lists:droplast(B) ++ F, At - 1}
+    end;
+text_key(del, Text, At) when At >= length(Text) -> {text, Text, At};
+text_key(del, Text, At) ->
+    {B, [_ | F]} = lists:split(At, Text),
+    {text, B ++ F, At};
+text_key(left, _Text, 0) -> {leave, {step, -1}};
+text_key(left, Text, At) -> {text, Text, At - 1};
+text_key(right, Text, At) when At >= length(Text) -> {leave, {step, 1}};
+text_key(right, Text, At) -> {text, Text, At + 1};
+text_key(K, Text, _) when K =:= rung_start; K =:= doc_start -> {text, Text, 0};
+text_key(K, Text, _) when K =:= rung_end; K =:= doc_end -> {text, Text, length(Text)};
+text_key(word_left, Text, At) -> {text, Text, word(-1, Text, At)};
+text_key(word_right, Text, At) -> {text, Text, word(1, Text, At)};
+text_key(kill_line, Text, At) -> {text, lists:sublist(Text, At), At};
+text_key(up, _, _) -> {leave, {line, -1}};
+text_key(down, _, _) -> {leave, {line, 1}};
+text_key(tab, _, _) -> {leave, {cell, 1}};
+text_key(shift_tab, _, _) -> {leave, {cell, -1}};
+text_key(enter, _, _) -> {leave, stay};
+text_key(_, _, _) -> none.
+
+%% The caret a word on: over what is no word, then the word.
+word(1, Text, At) ->
+    F = lists:nthtail(At, Text),
+    {Gap, R} = lists:splitwith(fun(C) -> not word_char(C) end, F),
+    {W, _} = lists:splitwith(fun word_char/1, R),
+    At + length(Gap) + length(W);
+word(-1, Text, At) ->
+    B = lists:reverse(lists:sublist(Text, At)),
+    {Gap, R} = lists:splitwith(fun(C) -> not word_char(C) end, B),
+    {W, _} = lists:splitwith(fun word_char/1, R),
+    At - length(Gap) - length(W).
+
+%% The cell written, then Move from it -- or the reason it is not taken.
+leave(Commit, Move, S) ->
+    case Commit(S) of
+	{ok, S1 = #{mode := normal}} -> {ok, move(Move, S1)};
+	{ok, S1} -> {ok, S1};                   % a name to declare: asked first
+	{error, M} -> {ok, S#{msg := M}}
+    end.
+
+move(stay, S) -> S;
+move({step, Dir}, S) -> step(Dir, S);
+move({line, Dir}, S) -> line(Dir, S);
+move({cell, Dir}, S) -> cell(Dir, S).
+
+edit_coil(esc, _Text, _At, S) -> {ok, S#{mode := normal, msg := ""}};
+edit_coil(K, Text, At, S) when (K =:= tab orelse K =:= shift_tab), At =:= length(Text) ->
+    case complete(K, Text, S) of
+	{Text, _} ->
+	    case unfit(Text, S) of
+		true -> {ok, S#{msg := "nothing offered begins so -- Tab again leaves"}};
+		false -> leave(commit_coil(Text), element(2, text_key(K, Text, At)), S)
+	    end;
+	{T1, S1} -> {ok, S1#{mode := {edit_coil, T1, length(T1)}}}
+    end;
+edit_coil(K, Text, At, S) ->
+    case text_key(K, Text, At) of
+	{text, T1, A1} -> {ok, S#{mode := {edit_coil, T1, A1}, msg := ""}};
+	{leave, Move} -> leave(commit_coil(Text), Move, S);
+	none -> {ok, S}
+    end.
+
+commit_coil(Text) ->
+    fun(S = #{doc := D, ln := Ln}) ->
+	    case caned_doc:set_coil(D, Ln, string:trim(Text)) of
+		{ok, D1} -> {ok, declare_new((doc_change(D1, S))#{mode := normal, msg := ""})};
+		E -> E
+	    end
+    end.
+
+edit(esc, _Text, _At, S = #{added := {L0, P0}, undo := [D0 | Us]}) ->
     {ok, maps:remove(added, S#{doc := D0, undo := Us, ln := L0, cur := P0,
 			       mode := normal, msg := ""})};
-edit(esc, _Text, S) -> {ok, S#{mode := normal, msg := ""}};
-edit(enter, Text, S = #{doc := D, ln := Ln, cur := P}) ->
+edit(esc, _Text, _At, S) -> {ok, S#{mode := normal, msg := ""}};
+edit(K, Text, At, S) when (K =:= tab orelse K =:= shift_tab), At =:= length(Text) ->
+    case complete(K, Text, S) of
+	{Text, _} ->
+	    case unfit(Text, S) of
+		true -> {ok, S#{msg := "nothing offered begins so -- Tab again leaves"}};
+		false -> leave(commit(Text), element(2, text_key(K, Text, At)), S)
+	    end;
+	{T1, S1} -> {ok, S1#{mode := {edit, T1, length(T1)}}}
+    end;
+edit(K, Text, At, S) -> edit1(K, Text, At, S).
+
+edit1(K, Text, At, S) ->
+    case text_key(K, Text, At) of
+	{text, T1, A1} -> {ok, S#{mode := {edit, T1, A1}, msg := ""}};
+	{leave, Move} -> leave(commit(Text), Move, S);
+	none -> {ok, S}
+    end.
+
+commit(Text) -> fun(S) -> commit(Text, S) end.
+
+commit(Text, S = #{doc := D, ln := Ln, cur := P}) ->
     T = tree(D, Ln),
     case caned_tree:set_text(T, P, Text) of
 	{ok, T1} ->
@@ -1087,17 +1468,9 @@ edit(enter, Text, S = #{doc := D, ln := Ln, cur := P}) ->
 		     #{added := _} -> S#{doc := caned_doc:set_rung(D, Ln, T1), cur := Cur};
 		     _ -> change(T1, Cur, S)
 		 end,
-	    {ok, declare_new(maps:remove(added, S1#{mode := normal}))};
-	{error, M} -> {ok, S#{msg := M}}
-    end;
-edit(K, Text, S) when K =:= tab; K =:= shift_tab ->
-    {T1, S1} = complete(K, Text, S),
-    {ok, S1#{mode := {edit, T1}}};
-edit(backspace, "", S) -> {ok, S};
-edit(backspace, Text, S) -> {ok, S#{mode := {edit, lists:droplast(Text)}}};
-edit(C, Text, S) when is_integer(C), C >= $\s ->
-    {ok, S#{mode := {edit, Text ++ [C]}, msg := ""}};
-edit(_, _Text, S) -> {ok, S}.
+	    {ok, declare_new(maps:remove(added, S1#{mode := normal, msg := ""}))};
+	E -> E
+    end.
 
 %% Tab (shift_tab back) on what is written, as a shell completes: the
 %% first choice what was typed begins, then round the ones it begins; the
@@ -1123,6 +1496,15 @@ complete(K, Text, S) ->
     end.
 
 fits(Typed, Ps) -> [P || P <- Ps, lists:prefix(Typed, P)].
+
+%% Tab where choices are offered and what is typed begins none of them: it
+%% stays, once -- as a shell's Tab -- and the next Tab leaves.
+unfit(Text, S) ->
+    case {maps:get(msg, S, ""), choices_at(Text, S)} of
+	{"nothing offered" ++ _, _} -> false;
+	{_, {_, Part, Ps}} when Part =/= "", Ps =/= [] -> fits(Part, Ps) =:= [];
+	_ -> false
+    end.
 
 %% What may be written at the end of Text: a name's parts after `Name.';
 %% a value after `X =', `X ==', `X !=' or `X <-' (caned_names:values/3 --
@@ -1262,7 +1644,8 @@ height(S) ->
 %% scrolls to keep the cursor's rung in it.
 screen(S0, Rows, Cols) ->
     S = scroll(S0#{page => Rows - 2}, Rows - 1),
-    {Body, _} = body(S),
+    {Body0, _} = body(S),
+    Body = mark_found(Body0, S),
     #{top := Top} = S,
     View = light(lists:sublist(lists:nthtail(min(Top - 1, length(Body)), Body), Rows - 1), S),
     Pad = lists:duplicate(Rows - 1 - length(View), [{blank, ""}]),
@@ -1273,10 +1656,10 @@ screen(S0, Rows, Cols) ->
 %% holds changes (light/2) -- the layout only when the editor's state does.
 all(S = #{access := view}) ->
     {Body, _} = body(S),
-    [[C || C <- R, not is_add(C)] || R <- Body] ++ [status(S)];
+    [[C || C <- R, not is_add(C)] || R <- mark_found(Body, S)] ++ [status(S)];
 all(S) ->
     {Body, _} = body(S),
-    Body ++ [status(S)].
+    mark_found(Body, S) ++ [status(S)].
 
 %% The ` +' that adds a field: not where nothing is written.
 is_add({{add, _}, _}) -> true;
@@ -1285,8 +1668,29 @@ is_add(_) -> false.
 %% Rows lit by the state's `lights' (see LIGHTS above); as they are without.
 light(Rows, #{lights := Lt} = S) ->
     {Lit, _} = lists:mapfoldl(fun(R, M) -> light_row(R, M, Lt, S) end, #{}, Rows),
-    Lit;
+    [block_lit(R, Lt, S) || R <- Lit];
 light(Rows, _S) -> Rows.
+
+%% A block's head (`#in RUN', `#when C') lit while the block is in force --
+%% the state the program is in, at a glance: Lt(Line, {gate, G}) on.
+block_lit(Row, Lt, #{doc := D}) ->
+    case [L || {{_, {L, _}}, _} <- Row, is_integer(L)] of
+	[L | _] ->
+	    G = case caned_doc:stmt(D, L) of
+		    {in, _, Ns} -> {in, [N || {'WORD', _, N} <- Ns]};
+		    {'when', _, X} -> {'when', X};
+		    _ -> none
+		end,
+	    case G =/= none andalso Lt(L, {gate, G}) of
+		on -> [case A of
+			   kw -> {state_on, T};
+			   {K, H} when K =:= field; K =:= kw -> {{state_on, H}, T};
+			   _ -> {A, T}
+		       end || {A, T} <- Row];
+		_ -> Row
+	    end;
+	[] -> Row
+    end.
 
 %% M memoises a line's tree and whether its rung's block is in force.
 light_row(Runs, M0, Lt, S) ->
@@ -1325,7 +1729,7 @@ plain(S, Rows, Cols) ->
 
 %% Every line's rows, and the row each line starts on.
 body(S0 = #{doc := D}) ->
-    S = S0#{levels => levels(D)},
+    S = S0#{levels => levels(D), anns => ann_groups(D)},
     N = caned_doc:nlines(D),
     {L0, L1} = lines(S),
     Widths = widths(S, rungs(D)),
@@ -1351,6 +1755,78 @@ body(S0 = #{doc := D}) ->
 	More -> {Rows ++ [[shade(S, N + 1, Cs) | R] || R <- More],
 		 Starts#{N + 1 => Count + 1}}
     end.
+
+%% ANNOTATIONS (varp, panel) that follow each other, one tool's, lie in a
+%% frame with the tool on its top edge, each line without `#annotate Tool';
+%% one by itself is a card with its keyword in the annotations' colour. On
+%% the left, where a rule has its number, a dot: ● on, ○ off (commented
+%% out); a click on it switches. #{Line => {first | mid | last | single,
+%% Tool, Width}}.
+ann_groups(D) ->
+    Cs = lists:append([lists:seq(F, L) || {F, L, _, _} <- caned_doc:comments(D)]),
+    Ls = [{L, Tool} || L <- lists:seq(1, caned_doc:nlines(D)),
+		       not lists:member(L, Cs), caned_doc:is_annotation(D, L),
+		       {annotate, _, {'WORD', _, Tool}, _, _} <- [caned_doc:stmt(D, L)]],
+    Groups = lists:foldr(fun({L, T}, [[{L1, T} | G] | Gs]) when L1 =:= L + 1 ->
+				 [[{L, T}, {L1, T} | G] | Gs];
+			    (X, Gs) -> [[X] | Gs]
+			 end, [], Ls),
+    maps:from_list(
+      lists:append(
+	[case G of
+	     [{L, T}] -> [{L, {single, T, 0}}];
+	     [{_, T} | _] ->
+		 W = lists:max([length(ann_body(D, L, T)) || {L, _} <- G]),
+		 N = length(G),
+		 [{L, {case I of 1 -> first; N -> last; _ -> mid end, T, W}}
+		  || {I, {L, _}} <- lists:enumerate(G)]
+	 end || G <- Groups])).
+
+%% An annotation's line without `#annotate Tool '.
+ann_body(D, L, Tool) ->
+    T = string:trim(lists:nth(L, maps:get(lines, D))),     % not commented out
+    Pre = "#annotate " ++ Tool ++ " ",
+    case lists:prefix(Pre, T) of
+	true -> lists:nthtail(length(Pre), T);
+	false -> T
+    end.
+
+%% An annotation's card as its rows: framed in its group, or by itself.
+ann_rows(S = #{doc := D}, L, St, Off, Cell) ->
+    {Pos, Tool, W} = maps:get(L, maps:get(anns, S, #{}), {single, none, 0}),
+    Row0 = card_row(S, L, St),
+    Indent = ind(S, L, indent(caned_doc:line(D, L))),
+    Row = case Pos of
+	      single -> [case A of kw -> {ann, T}; _ -> {A, T} end || {A, T} <- Row0];
+	      _ -> ann_strip(Row0, Tool)
+	  end,
+    Shown = case Off of
+		true -> [{dim(A), T} || {A, T} <- Row];
+		false -> Row
+	    end,
+    Blank = {lineno, "     "},
+    Dash = fun(K) -> lists:duplicate(max(0, K), $─) end,
+    Top = [Blank, {text, Indent}, {ann_frame, "┌ " ++ Tool ++ " " ++ Dash(W - length(Tool))}],
+    Bottom = [Blank, {text, Indent}, {ann_frame, "└" ++ Dash(W + 2)}],
+    [Top || Pos =:= first] ++ [[Cell | Shown]] ++ [Bottom || Pos =:= last].
+
+%% `#annotate' becomes the frame's side, the tool goes from the field.
+ann_strip(Row, Tool) ->
+    Pre = Tool ++ " ",
+    lists:map(fun({kw, _}) -> {ann_frame, "│"};
+		 ({{K, H}, "#annotate" ++ _}) when K =:= field_cur; K =:= kw -> {{ann_frame, H}, "│"};
+		 ({{field, H}, T}) ->
+		      {{field, H}, case lists:prefix(Pre, T) of
+				       true -> lists:nthtail(length(Pre), T);
+				       false -> T
+				   end};
+		 ({{field_cur, H}, T}) ->
+		      {{field_cur, H}, case lists:prefix(Pre, T) of
+					   true -> lists:nthtail(length(Pre), T);
+					   false -> T
+				       end};
+		 (R) -> R
+	      end, Row).
 
 %% The coils lined up and the right rail with them, a GROUP at a time: rungs
 %% on lines that follow each other. A block's head, a comment or a
@@ -1385,7 +1861,11 @@ shade(S = #{doc := D, ln := Cur}, L, Cs) ->
 		       error ->
 			   case {caned_doc:rung(D, L), caned_doc:stmt(D, L)} of
 			       {none, none} -> {text, none};
-			       {none, _} -> {card, L};
+			       {none, _} ->
+				   case caned_doc:is_annotation(D, L) of
+				       true -> {ann, L};
+				       false -> {card, L}
+				   end;
 			       _ -> {rung, L}
 			   end
 		   end,
@@ -1539,7 +2019,17 @@ line_rows(S = #{doc := D, ln := Cur}, L, {Width, CoilW}, Nos, Cs) ->
 		Plain when Plain =:= none; element(1, Plain) =:= rule ->
 		    Txt = caned_doc:line(D, L),
 		    [[{NoA, No}, {text, ind(S, L, indent(Txt)) ++ string:trim(Txt, leading)}]];
-		St -> [[{NoA, No} | card_row(S, L, St)]]
+		St ->
+		    case caned_doc:is_annotation(D, L) of
+			true ->
+			    %% its dot is its handle, to switch it
+			    Dot = case Off of
+				      true -> {{ann_off, {L, handle}}, "   ○ "};
+				      false -> {{ann_on, {L, handle}}, "   ● "}
+				  end,
+			    ann_rows(S, L, St, Off, Dot);
+			false -> [[{NoA, No} | card_row(S, L, St)]]
+		    end
 	    end;
 	{_, _} ->
 	    P = case L of Cur -> maps:get(cur, S); _ -> none end,
@@ -1629,10 +2119,12 @@ dim(contact_u) -> off;
 dim(coil_on) -> coil_off;
 dim(coil_nx) -> coil_off;
 dim(coil) -> coil_off;
+dim(K) when K =:= kw; K =:= field; K =:= ann; K =:= field_cur -> card_off;
+dim({K, H}) -> {dim(K), H};
 dim(A) -> A.
 
 %% The rung as it is shown: being written, what is typed so far.
-shown(#{doc := D, ln := L, cur := P, mode := {edit, Text}}, L) ->
+shown(#{doc := D, ln := L, cur := P, mode := {edit, Text, _}}, L) ->
     T = tree(D, L),
     case caned_tree:set_text(T, P, Text) of
 	{ok, T1} -> T1;
@@ -1658,6 +2150,8 @@ scroll(S = #{ln := Ln, top := Top}, H) ->
 	   end,
     S#{top := Top1}.
 
+caret(Text, At) -> lists:sublist(Text, At) ++ "▏" ++ lists:nthtail(At, Text).
+
 status(#{mode := {coil, Text, _}, msg := M}) ->
     [{status, " new rung, its coil (B, or B = 1): "}, {edit, Text ++ "▏"}] ++
 	[{error, "   " ++ M} || M =/= ""];
@@ -1669,10 +2163,10 @@ status(S = #{mode := {stmt, Text, _}, msg := ""}) ->
     [{status, " new line: "}, {edit, Text ++ "▏"}] ++ decl_offered(Text, S);
 status(#{mode := {stmt, Text, _}, msg := M}) ->
     [{status, " new line: "}, {edit, Text ++ "▏"}] ++ [{error, "   " ++ M} || M =/= ""];
-status(S = #{mode := {edit_coil, Text}, msg := ""}) ->
-    [{status, " coil: "}, {edit, Text ++ "▏"}] ++ offered(Text, S);
-status(#{mode := {edit_coil, Text}, msg := M}) ->
-    [{status, " coil: "}, {edit, Text ++ "▏"}] ++ [{error, "   " ++ M} || M =/= ""];
+status(S = #{mode := {edit_coil, Text, At}, msg := ""}) ->
+    [{status, " coil: "}, {edit, caret(Text, At)}] ++ offered(Text, S);
+status(#{mode := {edit_coil, Text, At}, msg := M}) ->
+    [{status, " coil: "}, {edit, caret(Text, At)}] ++ [{error, "   " ++ M} || M =/= ""];
 status(#{mode := {note, _, _, _}}) ->
     [{status, " comment: "}, {help, "⇧⏎ or ^J a new line   ⏎ done   Esc leave it as it was"}];
 status(S = #{mode := {field, Key, Typed, Text, _}, msg := M}) ->
@@ -1686,11 +2180,18 @@ status(S = #{mode := {field, Key, Typed, Text, _}, msg := M}) ->
         [{case C of Text -> menu_sel; _ -> menu end, " " ++ C ++ " "}
          || C <- choices(Key, Typed, S)] ++
         [{error, "   " ++ M} || M =/= ""];
-status(S = #{mode := {edit, Text}, msg := M}) when M =:= "" ->
-    [{status, " write: "}, {edit, Text ++ "▏"}] ++ offered(Text, S);
-status(#{mode := {edit, Text}, msg := M}) ->
-    [{status, " write: "}, {edit, Text ++ "▏"}] ++
+status(S = #{mode := {edit, Text, At}, msg := M}) when M =:= "" ->
+    [{status, " write: "}, {edit, caret(Text, At)}] ++ offered(Text, S);
+status(#{mode := {edit, Text, At}, msg := M}) ->
+    [{status, " write: "}, {edit, caret(Text, At)}] ++
 	[{error, "   " ++ M} || M =/= ""];
+status(#{mode := {find, Text, _}, msg := M}) ->
+    [{status, " find: "}, {edit, Text ++ "▏"}] ++
+	case M of
+	    "not found" ++ _ -> [{error, "   " ++ M}];
+	    "" -> [{help, "   ⏎ stay  Esc back  F3 next  ⇧F3 before"}];
+	    _ -> [{help, "   " ++ M ++ "   ⏎ stay  Esc back  F3 next"}]
+	end;
 %% Embedded (candid): no name and no help -- the host has its file menu --
 %% only what is said, when something is.
 status(#{embedded := true, msg := M}) -> [{msg, M} || M =/= ""];

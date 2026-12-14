@@ -47,7 +47,7 @@
 -export([nlines/1, line/2, dirty/1]).
 -export([new_rung/3, delete_line/2, last_line/1]).
 -export([coil_text/2, set_coil/3, set_stmt/3, set_decl/3, set_kind/3]).
--export([numbers/1, off/2, set_off/3, added/2, move_line/3, insert_stmt/3, insert_line/3]).
+-export([numbers/1, off/2, set_off/3, is_annotation/2, out/2, added/2, move_line/3, insert_stmt/3, insert_line/3]).
 -export([saved_line/2, saved/1]).
 -export([comments/1, comment_at/2, set_comment/3, new_comment/3, delete_lines/3,
          trailing/2, wrap/3, wrap_text/3, text_width/2]).
@@ -69,22 +69,60 @@ from_text(Text) -> from_text(Text, "untitled.csp").
 
 %% The file at File (where its #imports are found from).
 from_text(Text0, File) ->
-    {Lines, Offs} = marks(string:split(Text0, "\n", all)),
+    {Lines0, Offs} = marks(string:split(Text0, "\n", all)),
+    {Lines, AnnOff} = ann_offs(Lines0),
     Text = lists:flatten(lists:join("\n", Lines)),
     case parse(Text) of
 	{ok, Ast} ->
 	    D = #{lines => Lines, file => File,
 		  stmts => maps:from_list([{line_of(S), S} || S <- Ast]),
-		  dirty => #{}, off => #{}, added => #{}, off_else => []},
+		  dirty => #{}, off => maps:from_list([{Ln, true} || Ln <- AnnOff]),
+		  added => #{}, off_else => []},
 	    case Offs of
 		[] -> {ok, D};
 		_ ->
 		    Nos = numbers(D),
-		    {ok, D#{off := maps:from_list([{Ln, true} || {Ln, N} <- Nos,
-								 lists:member(N, Offs)]),
+		    {ok, D#{off := maps:merge(maps:get(off, D),
+					      maps:from_list([{Ln, true} || {Ln, N} <- Nos,
+									    lists:member(N, Offs)])),
 			    off_else := Offs -- [N || {_, N} <- Nos]}}
 	    end;
 	E -> E
+    end.
+
+-define(OFF_TOOLS, ["#annotate varp ", "#annotate panel "]).
+
+%% AN ANNOTATION OFF is one commented out, `// #annotate varp X stuck1': no
+%% tool reads it, and the editor shows it as the card it is, off, to be put
+%% on again. Its line is the annotation without the `//', marked off; it is
+%% saved commented out again (out/2). A `//' line that does not parse as a
+%% varp or panel annotation on its own is a comment.
+ann_offs(Ls) ->
+    {Ls1, Offs} = lists:unzip(
+		    [case ann_off(L) of
+			 {ok, L1} -> {L1, N};
+			 no -> {L, none}
+		     end || {N, L} <- lists:enumerate(Ls)]),
+    {Ls1, [N || N <- Offs, N =/= none]}.
+
+ann_off(L) ->
+    {Indent, Rest} = lists:splitwith(fun(C) -> C =:= $\s orelse C =:= $\t end, L),
+    case Rest of
+	"//" ++ T0 ->
+	    T = string:trim(T0, leading),
+	    %% Only the tools' own: `// #annotate says it ...' is prose.
+	    case lists:any(fun(P) -> lists:prefix(P, T) end, ?OFF_TOOLS) andalso parse(T) of
+		{ok, [{annotate, _, _, _, _}]} -> {ok, Indent ++ T};
+		_ -> no
+	    end;
+	_ -> no
+    end.
+
+%% Whether the line is a varp or panel annotation: what `off' comments out.
+is_annotation(D, Ln) ->
+    case stmt(D, Ln) of
+	{annotate, _, {'WORD', _, T}, _, _} -> T =:= "varp" orelse T =:= "panel";
+	_ -> false
     end.
 
 %% The `#disable' and `#enable' lines out, and the rules they leave off: a
@@ -426,11 +464,22 @@ line(D, N) -> lists:last(out(D, N)).
 
 %% Line N as the lines it is saved as: a statement printed anew with the
 %% comment that was after it above it.
-out(#{lines := Ls, stmts := Ss, dirty := Dy}, N) ->
+out(D = #{lines := Ls, stmts := Ss, dirty := Dy, off := Off}, N) ->
     L = lists:nth(N, Ls),
-    case maps:is_key(N, Dy) andalso maps:is_key(N, Ss) of
-	true  -> reprint(L, maps:get(N, Ss));
-	false -> [L]
+    Out = case maps:is_key(N, Dy) andalso maps:is_key(N, Ss) of
+	      true  -> reprint(L, maps:get(N, Ss));
+	      false -> [L]
+	  end,
+    case maps:is_key(N, Off) andalso is_annotation(D, N) of
+	true -> [comment_out(X) || X <- Out];
+	false -> Out
+    end.
+
+comment_out(L) ->
+    {Indent, Rest} = lists:splitwith(fun(C) -> C =:= $\s orelse C =:= $\t end, L),
+    case Rest of
+	"#annotate" ++ _ -> Indent ++ "// " ++ Rest;
+	_ -> L                                  % its comment, above it
     end.
 
 %% The document as the file it is saved as reads: what was added still

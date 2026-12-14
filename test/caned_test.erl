@@ -13,6 +13,9 @@ run() ->
     roundtrip(),
     ui(),
     rules(),
+    annotations_off(),
+    find(),
+    state_lit(),
     patch(),
     comments(),
     cards(),
@@ -24,6 +27,7 @@ run() ->
     values(),
     kinds(),
     guided(),
+    writing(),
     halt(0).
 
 txt(S) -> {ok, X} = caned_text:expr(S), caned_tree:tree(X).
@@ -197,12 +201,12 @@ ui() ->
 	   Rungs(S1) =:= ["   1 ├─┤ x + 1 < y ├──┬─┤ x > 15 ├──┬──( R1 )─┤",
 			  "     │                └─┤ z == 17 ├─┘         │",
 			  "   2 ├─┤ ░ ├───────────────────────────( R2 )─┤"], Rungs(S1)),
-    S2 = Keys([down, enter] ++ "x>", S1),
+    S2 = Keys([down] ++ "x>", S1),
     expect("being written, the rung shows a hole where it is not finished",
 	   lists:last(Rungs(S2)) =:= "   2 ├─┤ x > ░ ├───────────────────────( R2 )─┤"
 	   andalso lists:last(caned_ui:plain(S2, 12, 80)) =:= " write: x>▏",
 	   Rungs(S2)),
-    S3 = Keys([esc, up, $u], S2),
+    S3 = Keys([esc, up, undo], S2),
     expect("Esc leaves it as it was, u takes the branch back",
 	   Rungs(S3) =:= ["   1 ├─┤ x + 1 < y ├──┤ x > 15 ├──( R1 )─┤",
 			  "   2 ├─┤ ░ ├──────────────────────( R2 )─┤"], Rungs(S3)),
@@ -214,24 +218,24 @@ ui() ->
     Text = fun(S) -> caned_doc:text(maps:get(doc, S)) end,
     Base = "#variable x\n#variable y\n#variable z\n"
 	"#digital R1 out 13\n#digital R2 out 14\n",
-    S5 = Keys([$o] ++ "R2" ++ [enter] ++ "y && z" ++ [enter], S0),
+    S5 = Keys([new_rung] ++ "R2" ++ [enter] ++ "y && z" ++ [enter], S0),
     expect("o: a new rung after this one, its coil asked first, then written",
 	   Text(S5) =:= Base ++ "R1 = x+1<y && x>15\nR2 = y && z\nR2 = _\n"
 	   andalso maps:get(ln, S5) =:= 7
-	   andalso Text(Keys([$u], S5)) =:= caned_doc:text(D), Text(S5)),
-    S6 = Keys([$O] ++ "R2" ++ [enter, esc], S0),
+	   andalso Text(Keys([undo], S5)) =:= caned_doc:text(D), Text(S5)),
+    S6 = Keys([new_rung_before] ++ "R2" ++ [enter, esc], S0),
     expect("Esc while writing a new rung leaves none behind, the cursor back",
 	   Text(S6) =:= caned_doc:text(D) andalso maps:get(ln, S6) =:= 6, Text(S6)),
-    S7 = Keys([$o] ++ "3 +" ++ [enter], S0),
+    S7 = Keys([new_rung] ++ "3 +" ++ [enter], S0),
     expect("a coil that is no name is refused, and asked again",
 	   Text(S7) =:= caned_doc:text(D) andalso
 	   element(1, maps:get(mode, S7)) =:= coil, maps:get(msg, S7)),
-    S8 = Keys([$D], S0),
+    S8 = Keys([kill_line], S0),
     expect("D: the rung out, the cursor on the next; u brings it back",
 	   Text(S8) =:= Base ++ "R2 = _\n" andalso maps:get(ln, S8) =:= 6 andalso
-	   Text(Keys([$u], S8)) =:= caned_doc:text(D), Text(S8)),
+	   Text(Keys([undo], S8)) =:= caned_doc:text(D), Text(S8)),
     {ok, De} = caned_doc:from_text("#variable x\n#digital R out 1\n"),
-    S9 = Keys([down, $o] ++ "R" ++ [enter] ++ "x" ++ [enter], on_rung(caned_ui:new(De, "e.csp"))),
+    S9 = Keys([down, new_rung] ++ "R" ++ [enter] ++ "x" ++ [enter], on_rung(caned_ui:new(De, "e.csp"))),
     expect("a file with no rung yet: o on the last declaration puts the first one after it",
 	   Text(S9) =:= "#variable x\n#digital R out 1\nR = x\n", Text(S9)),
     %% A rectangle over x > 15 and the branch under it: the OR is selected.
@@ -277,7 +281,7 @@ ui() ->
 	       ["   1 ├────────────( Red = 0, Yellow = 0 )─┤",
 		"   2 ├─┤ a > 3 ├──( Yellow )──────────────┤"],
 	   caned_ui:plain(Sn, 8, 80)),
-    Sg = Keys([enter] ++ "a > 1" ++ [enter], Sn),
+    Sg = Keys("a > 1" ++ [enter], Sn),
     Sand = Keys([$&] ++ "a < 9" ++ [enter], Sn),
     expect("written into, the wire is a guard; & on it is the first contact",
 	   Text(Sg) =:= "#digital Red out 1\n#digital Yellow out 2\n#variable a\n"
@@ -286,8 +290,8 @@ ui() ->
 	       "Red = 0, Yellow = 0 ? a < 9",
 	   {Text(Sg), caned_doc:print_rule(caned_doc:stmt(maps:get(doc, Sand), 4))}),
     %% The coil: the last stop right, written anew, selected with the rule.
-    Sc1 = Keys([down, right, right, enter] ++ [backspace || _ <- "Yellow"] ++ "Red" ++ [enter], Sn),
-    Sc2 = Keys([right, enter] ++ [backspace || _ <- "Red = 0, Yellow = 0"] ++ "Red = a" ++ [enter], Sn),
+    Sc1 = Keys([down, right, right] ++ "Red" ++ [enter], Sn),
+    Sc2 = Keys([right] ++ "Red = a" ++ [enter], Sn),
     expect("the coil written: X's target, a guarded rule's assignments",
 	   caned_doc:print_rule(caned_doc:stmt(maps:get(doc, Sc1), 5)) =:= "Red = a > 3"
 	   andalso caned_doc:print_rule(caned_doc:stmt(maps:get(doc, Sc2), 4)) =:= "Red = a",
@@ -315,9 +319,11 @@ ui() ->
     {Sw3, _} = caned_ui:screen(Keys([{scroll, 50}], S0), 6, 80),
     expect("scrolled to the end, the last page fills the screen",
 	   maps:get(top, Sw3) =:= 8 - 5 + 1, maps:get(top, Sw3)),   % 8 rows, 5 shown
-    expect("q will not leave unsaved work, Q will",
-	   element(1, caned_ui:key($q, S4)) =:= ok andalso
-	   element(1, caned_ui:key($Q, S4)) =:= quit, nomatch).
+    {ok, Sq} = caned_ui:key(quit, S4),
+    expect("C-q will not leave unsaved work at once, again it will",
+	   element(1, caned_ui:key(quit, Sq)) =:= quit andalso
+	   element(1, caned_ui:key(quit, Keys([down], Sq))) =:= ok andalso
+	   element(1, caned_ui:key(quit_anyway, S4)) =:= quit, maps:get(msg, Sq)).
 
 %% Rules by csp's numbers: #disable on them, the handle, moving one.
 -define(RSRC, "#variable x\n#variable y\n#digital R1 out 13\n#digital R2 out 14\n"
@@ -328,6 +334,108 @@ keys(Ks, S) -> lists:foldl(fun(K, Si) -> {ok, Sj} = caned_ui:key(K, Si), Sj end,
 text(S) -> caned_doc:text(maps:get(doc, S)).
 
 rungs(S) -> [R || R <- caned_ui:plain(S, 12, 80), string:find(R, "├") =/= nomatch].
+
+%% An annotation off is commented out: a card still, ✕ and dim, - on it again.
+-define(ASRC, "#digital Closed in 2\n#digital Motor out 3\nMotor = Closed\n"
+	"#annotate varp Closed stuck0\n"
+	"    // #annotate varp Closed stuck1 delay=2\n"
+	"// #annotate is how a fault is said\n").
+
+annotations_off() ->
+    {ok, D} = caned_doc:from_text(?ASRC),
+    S0 = caned_ui:new(D, "a.csp"),
+    Rows = caned_ui:plain(S0, 12, 80),
+    Row = fun(Sub) -> hd([R || R <- Rows, string:find(R, Sub) =/= nomatch] ++ [""]) end,
+    expect("a commented-out annotation reads as one, off; a comment that does not "
+	   "parse stays a comment; the file as it was",
+	   caned_doc:off(D, 5) andalso not caned_doc:off(D, 4) andalso
+	   caned_doc:is_annotation(D, 5) andalso not caned_doc:is_annotation(D, 6) andalso
+	   string:find(Row("stuck1"), "○") =/= nomatch andalso
+	   string:find(Row("stuck0"), "●") =/= nomatch andalso
+	   caned_doc:text(D) =:= ?ASRC, Rows),
+    S1 = keys([{dclick, 5, handle}], S0),
+    expect("a double click on its handle puts it on: the `//' gone",
+	   text(S1) =:= "#digital Closed in 2\n#digital Motor out 3\nMotor = Closed\n"
+	   "#annotate varp Closed stuck0\n"
+	   "    #annotate varp Closed stuck1 delay=2\n"
+	   "// #annotate is how a fault is said\n", text(S1)),
+    S2 = keys([$-], S1#{ln := 4, cur := {seg, 1}}),
+    expect("- on an annotation's card switches it off: commented out; u back",
+	   text(S2) =:= "#digital Closed in 2\n#digital Motor out 3\nMotor = Closed\n"
+	   "// #annotate varp Closed stuck0\n"
+	   "    #annotate varp Closed stuck1 delay=2\n"
+	   "// #annotate is how a fault is said\n" andalso
+	   text(keys([undo], S2)) =:= text(S1), text(S2)),
+    S3 = keys([$-], S0#{ln := 1, cur := {seg, 1}}),
+    expect("- on a declaration that is no annotation: nothing",
+	   text(S3) =:= ?ASRC, text(S3)),
+    {ok, Dg} = caned_doc:from_text("#digital Closed in 2\n"
+				   "#annotate varp invariant \"Closed\"\n"
+				   "#annotate varp Closed stuck0\n"
+				   "// #annotate varp Closed stuck1\n"
+				   "#annotate panel Closed color=red\n"),
+    Pg = caned_ui:plain(caned_ui:new(Dg, "g.csp"), 10, 60),
+    expect("one tool's annotations in a frame, the tool on its edge, `#annotate "
+	   "varp' off each line; one alone a card; ● on, ○ off",
+	   lists:sublist(Pg, 2, 6) =:=
+	       ["     ┌ varp " ++ lists:duplicate(14, $─),
+		"   ● │ invariant \"Closed\"",
+		"   ● │ Closed stuck0",
+		"   ○ │ Closed stuck1",
+		"     └" ++ lists:duplicate(20, $─),
+		"   ● #annotate panel Closed color=red"], Pg),
+    Gs = keys([{click, 4, check}], caned_ui:new(Dg, "g.csp")),
+    expect("a click on the dot switches it",
+	   string:find(text(Gs), "\n#annotate varp Closed stuck1\n") =/= nomatch, text(Gs)).
+
+%% C-f: marks, the cursor on the first match from where it stood, Esc back;
+%% F3 on, round the end; * a name's every line, whole.
+-define(FSRC, "#digital Closed in 2\n#digital DoorClosed in 3\n#digital Motor out 4\n"
+	"Motor = 1 ? Closed\nMotor = 1 ? DoorClosed\n// closed doors\n").
+
+find() ->
+    {ok, D} = caned_doc:from_text(?FSRC),
+    S0 = (caned_ui:new(D, "f.csp"))#{ln := 3, cur := {seg, 1}},
+    S1 = keys([find, $c, $l, $o], S0),
+    {_, Rows} = caned_ui:screen(S1, 12, 60),
+    Marks = [[{K, C, N} || {{K, C, N}, ""} <- R, K =:= found orelse K =:= found_cur] || R <- Rows],
+    expect("C-f, typed: the cursor on the first match after where it stood, every "
+	   "one marked, case left alone",
+	   maps:get(ln, S1) =:= 4 andalso length(lists:append(Marks)) =:= 5 andalso
+	   lists:last(caned_ui:plain(S1, 12, 60)) =:= " find: clo▏   clo: 3/5   ⏎ stay  Esc back  F3 next",
+	   {maps:get(ln, S1), Marks}),
+    expect("Esc while typing: back where it stood, no marks",
+	   begin {ok, Se} = caned_ui:key(esc, S1),
+		 maps:get(ln, Se) =:= 3 andalso not maps:is_key(found, Se) end, nomatch),
+    S2 = keys([enter, find_next, find_next, find_next], S1),
+    expect("⏎ stays, F3 goes on and round the end",
+	   maps:get(mode, S2) =:= normal andalso maps:get(ln, S2) =:= 1, maps:get(ln, S2)),
+    S3 = keys([find, $C], S0),
+    expect("a capital finds only itself", maps:get(ln, S3) =:= 4 andalso
+	   string:find(maps:get(msg, S3), "3/4") =/= nomatch, maps:get(msg, S3)),
+    S4 = keys([$*], S0#{ln := 4, cur := hd(caned_tree:leaves(element(2, caned_doc:rung(D, 4))))}),
+    expect("* on a contact: its name, whole -- not DoorClosed",
+	   maps:get(ln, S4) =:= 1 andalso
+	   string:find(maps:get(msg, S4), "Closed: 1/2") =/= nomatch, maps:get(msg, S4)),
+    {_, Rt} = caned_ui:screen(caned_ui:new(D, "f.csp"), 12, 60),
+    expect("a terminal's row: the match a run of its own",
+	   [found_cur || {found_cur, "Closed"} <- caned_ui:split_found(hd(element(2,
+	       caned_ui:screen(keys([find, $C, $l, $o, $s, $e, $d], caned_ui:new(D, "f.csp")), 12, 60))))]
+	   =:= [found_cur], Rt).
+
+%% The head of the block the program is in, lit.
+state_lit() ->
+    {ok, D} = caned_doc:from_text("#states RUN STOP\n#in RUN\n  M = 1\n#end\n"
+				  "#in STOP\n  M = 0\n#end\n"),
+    S = caned_ui:new(D, "s.csp"),
+    Lt = fun(_, {gate, {in, Ns}}) -> case lists:member("RUN", Ns) of
+					  true -> on; false -> off end;
+	    (_, _) -> none
+	 end,
+    R = caned_ui:light(caned_ui:all(S), S#{lights => Lt}),
+    Lit = [L || {L, Row} <- lists:enumerate(R),
+		lists:any(fun({state_on, _}) -> true; ({{state_on, _}, _}) -> true; (_) -> false end, Row)],
+    expect("#in RUN lit while the program is in RUN, #in STOP not", Lit =:= [2], Lit).
 
 rules() ->
     {ok, D} = caned_doc:from_text(?RSRC ++ "#disable 2\n"),
@@ -340,7 +448,7 @@ rules() ->
     expect("- switches the rule off: the #disable line at the end says so; u back",
 	   text(S1) =:= ?RSRC ++ "#disable 1 2\n" andalso
 	   text(keys([$-], keys([down], S0))) =:= ?RSRC andalso
-	   text(keys([$u], S1)) =:= text(S0), text(S1)),
+	   text(keys([undo], S1)) =:= text(S0), text(S1)),
     S2 = keys([down, alt_down], S0),
     expect("⌥↓: the rule a line down, its mark with it -- now rule 3",
 	   text(S2) =:= "#variable x\n#variable y\n#digital R1 out 13\n#digital R2 out 14\n"
@@ -379,11 +487,11 @@ rules() ->
 patch() ->
     {ok, D} = caned_doc:from_text(?RSRC),
     S0 = on_rung(caned_ui:new(D, "p.csp", patch)),
-    S1 = keys([enter], S0),
+    S1 = keys([edit], S0),
     expect("patch: a rule that was there is not written into",
 	   maps:get(mode, S1) =:= normal andalso
 	   string:prefix(maps:get(msg, S1), "patch:") =/= nomatch, maps:get(msg, S1)),
-    S2 = keys([$o] ++ "R2" ++ [enter] ++ "x < y" ++ [enter, $&] ++ "y > 0" ++ [enter], S0),
+    S2 = keys([new_rung] ++ "R2" ++ [enter] ++ "x < y" ++ [enter, $&] ++ "y > 0" ++ [enter], S0),
     expect("patch: o puts the new rung last, and it is written into; marked +",
 	   text(S2) =:= ?RSRC ++ "R2 = x < y && y > 0\n" andalso
 	   lists:last([string:slice(R, 0, 5) || R <- rungs(S2)]) =:= "   4+", text(S2)),
@@ -394,7 +502,7 @@ patch() ->
     expect("patch: a rule pasted anywhere goes in at the end",
 	   text(S4) =:= ?RSRC ++ "R1 = x != y\n", text(S4)),
     expect("patch: D on a rule that was there is refused, on one added it is not",
-	   text(keys([$D], S0)) =:= ?RSRC andalso text(keys([$D], S4)) =:= ?RSRC, nomatch).
+	   text(keys([kill_line], S0)) =:= ?RSRC andalso text(keys([kill_line], S4)) =:= ?RSRC, nomatch).
 
 %% Comments: `//' lines and `#annotate caned comment', stops of the cursor,
 %% written anew broken at 80 columns.
@@ -435,14 +543,14 @@ comments() ->
            text(S2) =:= "#variable x\n#digital R out 1\n// lamps: the first\n// and the second\n\n"
            "R = x > 1   // trailing\n#annotate caned comment \"made by caned\"\n// one\n// two\n"
            "R = x < 0\n" andalso maps:get(ln, S2) =:= 8 andalso
-           text(keys([$u], S2)) =:= ?CSRC, text(S2)),
+           text(keys([undo], S2)) =:= ?CSRC, text(S2)),
     expect("Esc on a new comment leaves none",
            text(keys([$/] ++ "zz" ++ [esc], S0)) =:= ?CSRC, nomatch),
     S3 = keys([down, enter, backspace, backspace, backspace, backspace, backspace] ++ "it" ++ [enter], S0),
     expect("an #annotate comment written anew stays one",
            lists:nth(7, string:split(text(S3), "\n", all)) =:= "#annotate caned comment \"made by it\"",
            text(S3)),
-    S4 = keys([up, $D], S0),
+    S4 = keys([up, kill_line], S0),
     S5 = keys([up, alt_up], S0),
     expect("D takes the comment out; ⌥↑ moves it, the line above hops over",
            text(S4) =:= "#variable x\n#digital R out 1\n\nR = x > 1   // trailing\n"
@@ -454,7 +562,7 @@ comments() ->
     %% still so.
     File = filename:join(os:getenv("TMPDIR", "/tmp"), "caned_save_test.csp"),
     {ok, Dp} = caned_doc:from_text(?CSRC, File),
-    Sp = keys([$&, $o] ++ "R" ++ [enter] ++ "x == 3" ++ [enter, up, $s],
+    Sp = keys([$&, new_rung] ++ "R" ++ [enter] ++ "x == 3" ++ [enter, up, save],
               on_rung(caned_ui:new(Dp, File, patch))),
     {ok, Bin} = file:read_file(File),
     expect("patch: saved, the cursor on its rung, an added rule still added",
@@ -462,7 +570,7 @@ comments() ->
            maps:get(ln, Sp) =:= 8 andalso caned_doc:added(maps:get(doc, Sp), 9),
            {binary_to_list(Bin), maps:get(ln, Sp)}),
     {ok, De} = caned_doc:from_text(?CSRC, File),
-    Se = keys([$&] ++ "x < 9" ++ [enter, $s], on_rung(caned_ui:new(De, File))),
+    Se = keys([$&] ++ "x < 9" ++ [enter, save], on_rung(caned_ui:new(De, File))),
     {ok, Bin2} = file:read_file(File),
     expect("saved, the `//' after a rung printed anew goes above it; the cursor stays on it",
            lists:sublist(string:split(binary_to_list(Bin2), "\n", all), 6, 2) =:=
@@ -494,8 +602,8 @@ cards() ->
     expect("+ puts on an option of a group it has not got, after the others",
            hd(string:split(text(S2), "\n")) =:= "#digital R1 out pullup 13" andalso
            maps:get(cur, S2) =:= {seg, 3}, {text(S2), maps:get(cur, S2)}),
-    expect("x takes an option off",
-           hd(string:split(text(keys([$x], S2)), "\n")) =:= "#digital R1 out 13", nomatch),
+    expect("Del takes an option off",
+           hd(string:split(text(keys([del], S2)), "\n")) =:= "#digital R1 out 13", nomatch),
     S3 = keys([down, $+] ++ "tcp 5000" ++ [enter], S0),
     expect("a #buffer's transport put on with +",
            lists:nth(2, string:split(text(S3), "\n", all)) =:= "#buffer Net:160 inout tcp 5000",
@@ -579,7 +687,7 @@ keys() ->
            andalso caned_keys:command("C-v", T) =:= paste
            andalso caned_keys:command("x", T) =:= $x
            andalso caned_keys:command("M-x", T) =:= none, Names),
-    E = caned_keys:table([emacs, {"C-z", $u}]),
+    E = caned_keys:table([emacs, {"C-z", undo}]),
     Feed = fun(Ns) -> lists:foldl(fun(N, {_, P}) ->
                                           case caned_keys:feed(N, P, E) of
                                               {prefix, P1} -> {{prefix, P1}, P1};
@@ -589,10 +697,10 @@ keys() ->
     expect("sequences: C-x waits, C-x C-s saves, C-x C-q is undefined; emacs's keys, "
            "one of the settings' over them; a plain key as before",
            element(1, Feed(["C-x"])) =:= {prefix, ["C-x"]}
-           andalso element(1, Feed(["C-x", "C-s"])) =:= {command, $s}
+           andalso element(1, Feed(["C-x", "C-s"])) =:= {command, save}
            andalso element(1, Feed(["C-x", "C-q"])) =:= {undefined, "C-x C-q"}
            andalso element(1, Feed(["C-v"])) =:= {command, page_down}
-           andalso element(1, Feed(["C-z"])) =:= {command, $u}
+           andalso element(1, Feed(["C-z"])) =:= {command, undo}
            andalso element(1, Feed(["a"])) =:= {command, $a}
            andalso element(1, Feed(["home"])) =:= {command, doc_start}
            andalso caned_keys:feed("C-x", [], caned_keys:table([])) =:= {command, cut},
@@ -644,11 +752,11 @@ names() ->
                                       S0, Ks) end,
     {ok, D} = caned_doc:from_text("// A new program.\n_ ? _\n"),
     S0 = on_rung(caned_ui:new(D, "n.csp")),
-    S1 = Type([rung_end, enter] ++ "A = 1.5" ++ [enter], S0),
+    S1 = Type([rung_end] ++ "A = 1.5" ++ [enter], S0),
     T1 = caned_doc:text(maps:get(doc, S1)),
-    S2 = Type([rung_start, enter] ++ "B > 3 && C" ++ [enter], S1),
+    S2 = Type([rung_start] ++ "B > 3 && C" ++ [enter], S1),
     T2 = caned_doc:text(maps:get(doc, S2)),
-    {ok, S3} = caned_ui:key($u, S2),
+    {ok, S3} = caned_ui:key(undo, S2),
     expect("names: a coil's float declared over the rule, under the comment; a contact's "
            "two names; one undo takes the rung's writing and its declarations",
            T1 =:= "// A new program.\n#variable A float\nA = 1.5 ? _\n"
@@ -658,7 +766,7 @@ names() ->
            andalso maps:get(ln, S2) =:= 5,
            {T1, T2, caned_doc:text(maps:get(doc, S3))}),
     {ok, Dn} = caned_doc:from_text("#variable Lamp\n_ ? _\n"),
-    Sn = Type([rung_end, enter] ++ "Lmap = 1" ++ [enter], on_rung(caned_ui:new(Dn, "n.csp"))),
+    Sn = Type([rung_end] ++ "Lmap = 1" ++ [enter], on_rung(caned_ui:new(Dn, "n.csp"))),
     Sn1 = Type([tab], Sn),
     expect("names: one a letter from a declared one is asked about; Tab writes the "
            "declared one",
@@ -667,8 +775,8 @@ names() ->
            {maps:get(mode, Sn), caned_doc:text(maps:get(doc, Sn1))}),
     {ok, Dm} = caned_doc:from_text("#variable G\n#module M\n#local A in\nG = A ? _\n#end\n"
                                    "#M m0\nG = 1 ? _\n"),
-    Sm = Type([rung_start, enter] ++ "Q" ++ [enter], (on_rung(caned_ui:new(Dm, "m.csp")))),
-    Sg = Type([$\s, rung_start, enter] ++ "R" ++ [enter], on_rung(caned_ui:new(Dm, "m.csp"))),
+    Sm = Type([rung_start] ++ "Q" ++ [enter], (on_rung(caned_ui:new(Dm, "m.csp")))),
+    Sg = Type([$\s, rung_start] ++ "R" ++ [enter], on_rung(caned_ui:new(Dm, "m.csp"))),
     expect("names: in a module after its declarations; outside after the file's",
            caned_doc:text(maps:get(doc, Sm)) =:=
                "#variable G\n#module M\n#local A in\n#variable Q\nG = A ? Q\n#end\n#M m0\n"
@@ -688,20 +796,20 @@ values() ->
                                   "P = PRIO_OFF\n_ ? _\n"),
     S0 = Type([$\s, $\s], caned_ui:new(D, "v.csp")),            % the second rung
     Mode = fun(S) -> element(2, maps:get(mode, S)) end,
-    Sc = Type([enter] ++ "State == " ++ [tab], S0),
+    Sc = Type("State == " ++ [tab], S0),
     Sc2 = Type([tab], Sc),
-    Sp = Type([rung_end, enter] ++ "P = " ++ [tab], S0),
+    Sp = Type([rung_end] ++ "P = " ++ [tab], S0),
     Sp2 = Type([tab], Sp),
-    Sh = Type([rung_end, enter] ++ "P = PRIO_H" ++ [tab], S0),
-    Sl = Type([rung_end, enter] ++ "L = " ++ [tab, tab], S0),
-    So = Type([rung_end, enter] ++ "P = OTH" ++ [tab], S0),
-    Sb = Type([rung_end, enter] ++ "P = " ++ [tab, tab, shift_tab], S0),
-    {_, RowsC} = caned_ui:screen(Type([rung_end, enter] ++ "P = " ++ [tab, tab], S0), 12, 120),
+    Sh = Type([rung_end] ++ "P = PRIO_H" ++ [tab], S0),
+    Sl = Type([rung_end] ++ "L = " ++ [tab, tab], S0),
+    So = Type([rung_end] ++ "P = OTH" ++ [tab], S0),
+    Sb = Type([rung_end] ++ "P = " ++ [tab, tab, shift_tab], S0),
+    {_, RowsC} = caned_ui:screen(Type([rung_end] ++ "P = " ++ [tab, tab], S0), 12, 120),
     expect("values: ⇧Tab goes back round; lit in the status line, the choice put in",
            Mode(Sb) =:= "P = PRIO_OFF" andalso
            [T || {menu_sel, T} <- lists:last(RowsC)] =:= [" PRIO_HIGH"],
            {Mode(Sb), lists:last(RowsC)}),
-    {_, Rows} = caned_ui:screen(Type([enter] ++ "State == S", S0), 12, 120),
+    {_, Rows} = caned_ui:screen(Type("State == S", S0), 12, 120),
     Shown = lists:append([T || {_, T} <- lists:last(Rows)]),
     expect("values: State's states; the PRIO_ family P is given, not OTHER; a written part "
            "narrows; a #digital's 0 and 1",
@@ -722,7 +830,7 @@ kinds() ->
     {_, Rows} = caned_ui:screen(Sk, 6, 100),
     S1 = Type([tab, enter], Sk),
     S2 = Type([enter] ++ "cons" ++ [tab, enter], S1),
-    {ok, S3} = caned_ui:key($u, S2),
+    {ok, S3} = caned_ui:key(undo, S2),
     Line1 = fun(S) -> hd(string:split(caned_doc:text(maps:get(doc, S)), "\n")) end,
     expect("kinds: the keyword a cell left of the name; typed narrows, Tab, ⏎ turns it; "
            "the width and type go where they do not belong, a value a constant must have "
@@ -761,6 +869,59 @@ guided() ->
                                 string:split(caned_doc:text(maps:get(doc, Sb)), "\n", all))
            andalso maps:get(mode, Sc) =:= {stmt, "#Cnt", 6},
            {Status, maps:get(mode, Sc), caned_doc:text(maps:get(doc, Sb))}).
+
+%% Writing is typing: a character on a cell writes it anew, the caret moves
+%% as in a line editor, parentheses come in pairs, leaving the cell takes it
+%% -- made whole by holes -- and only what is wrong stays.
+writing() ->
+    Type = fun(Ks, S0) -> lists:foldl(fun(K, Si) -> {ok, Si1} = caned_ui:key(K, Si), Si1 end,
+                                      S0, Ks) end,
+    {ok, D} = caned_doc:from_text("#variable x\n#variable y\n#digital R out 1\n"
+                                  "R = x > 1\n"),
+    S0 = on_rung(caned_ui:new(D, "w.csp")),
+    Rule = fun(S) -> caned_doc:print_rule(caned_doc:stmt(maps:get(doc, S), 4)) end,
+    Mode = fun(S) -> maps:get(mode, S) end,
+    expect("a letter on a contact writes it anew; → at its end takes it, to the coil",
+           Rule(Type("y < 2" ++ [right], S0)) =:= "R = y < 2"
+           andalso maps:get(cur, Type("y < 2" ++ [right], S0)) =:= coil, nomatch),
+    expect("F2 writes it as it is, the caret at the end; ← moves the caret, not the cell",
+           Mode(Type([edit], S0)) =:= {edit, "x > 1", 5}
+           andalso Mode(Type([edit, left, left], S0)) =:= {edit, "x > 1", 3}
+           andalso Rule(Type([edit, left, left, backspace, backspace] ++ "<=" ++ [enter], S0))
+                   =:= "R = x <= 1", Mode(Type([edit, left, left], S0))),
+    expect("( brings its ), typed over when it comes; Backspace in () takes both",
+           Mode(Type("(", S0)) =:= {edit, "()", 1}
+           andalso Mode(Type("(x)", S0)) =:= {edit, "(x)", 3}
+           andalso Mode(Type("(" ++ [backspace], S0)) =:= {edit, "", 0}, Mode(Type("(x)", S0))),
+    expect("left unfinished, the cell is made whole by holes",
+           Rule(Type("x && " ++ [tab], S0)) =:= "R = x && _"
+           andalso Rule(Type("max(x," ++ [enter], S0)) =:= "R = max(x, _)", Rule(Type("x && " ++ [tab], S0))),
+    Sbad = Type("x y" ++ [right], S0),
+    expect("what is wrong as it stands is not taken: the caret stays, the status says why",
+           element(1, Mode(Sbad)) =:= edit andalso maps:get(msg, Sbad) =/= ""
+           andalso Rule(Sbad) =:= "R = x > 1", {Mode(Sbad), maps:get(msg, Sbad)}),
+    expect("Esc leaves the cell as it was",
+           Rule(Type("y" ++ [esc], S0)) =:= "R = x > 1" andalso Mode(Type("y" ++ [esc], S0)) =:= normal,
+           nomatch),
+    expect("C-a C-e, a word on and back, C-k to the end",
+           Mode(Type([edit, rung_start], S0)) =:= {edit, "x > 1", 0}
+           andalso Mode(Type([edit, rung_start, word_right], S0)) =:= {edit, "x > 1", 1}
+           andalso Mode(Type([edit, word_left, word_left], S0)) =:= {edit, "x > 1", 0}
+           andalso Mode(Type([edit, rung_start, right, kill_line], S0)) =:= {edit, "x", 1},
+           Mode(Type([edit, rung_start, word_right], S0))),
+    expect("the coil typed over: a letter on it, ⏎ takes it",
+           Rule(Type([rung_end] ++ "y" ++ [enter], S0)) =:= "y = x > 1", nomatch),
+    Sn = Type([enter], S0),
+    Sd = Type([dup_rung], S0),
+    expect("⏎ on a rung: a new one after, its coil asked; C-d the rung again under it",
+           element(1, Mode(Sn)) =:= coil
+           andalso lists:suffix("R = x > 1\nR = x > 1\n", caned_doc:text(maps:get(doc, Sd)))
+           andalso maps:get(ln, Sd) =:= 5 andalso maps:get(cur, Sd) =:= maps:get(cur, S0),
+           {Mode(Sn), caned_doc:text(maps:get(doc, Sd))}),
+    {_, Rows} = caned_ui:screen(Type([edit, left], S0), 8, 80),
+    expect("the status line shows the caret where it is",
+           string:find(lists:append([T || {_, T} <- lists:last(Rows)]), "x > ▏1") =/= nomatch,
+           lists:last(Rows)).
 
 %% The editor starts at the top; the tests that write in a rung start on
 %% the first, as Space puts it there.

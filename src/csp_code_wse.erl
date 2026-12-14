@@ -16,6 +16,7 @@
 
 -module(csp_code_wse).
 
+-include("candid.hrl").
 -define(FONT, "13px monospace").
 -define(LINE_H, 16).                      % px, a line of ?FONT
 
@@ -157,7 +158,8 @@ js() ->
     "  special: {ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up',"
     "    ArrowDown:'down', Enter:'return', Escape:'escape',"
     "    Backspace:'backspace', Delete:'delete', Insert:'insert', Tab:'tab',"
-    "    PageUp:'pgup', PageDown:'pgdn', Home:'home', End:'end', F1:'f1'},"
+    "    PageUp:'pgup', PageDown:'pgdn', Home:'home', End:'end', F1:'f1',"
+    "    F2:'f2', F3:'f3'},"
     "  name: function(e) {"
     "    var g = e.getModifierState && e.getModifierState('AltGraph');"
     "    var c = e.ctrlKey && !g, m = e.altKey && !g;"
@@ -235,8 +237,10 @@ js() ->
     "    say('sel=' + q[2][0] + ',' + q[2][1] + ',' + p[0] + ',' + p[1]); });"
     "  c.addEventListener('dblclick', function(e) {"
     "    var p = K.at(c, e); say('dxy=' + p[0] + ',' + p[1]); });"
-    "  c.addEventListener('focus', function() { say('focus=on'); });"
-    "  c.addEventListener('blur', function() { say('focus=off'); });"
+    "  c.addEventListener('focus', function() {"
+    "    right.style.boxShadow = 'inset 0 0 0 2px " ++ ?FOCUS ++ "'; say('focus=on'); });"
+    "  c.addEventListener('blur', function() {"
+    "    right.style.boxShadow = ''; say('focus=off'); });"
     "  c.addEventListener('wheel', function(e) {"
     "    if (!e.ctrlKey || e.deltaY == 0) return;"
     "    e.preventDefault();"

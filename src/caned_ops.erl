@@ -142,6 +142,25 @@ run({shade, Kind, F, {B, Role}}, _A, _T, _X, Y, M = #{cw := Cw, ch := Ch}) ->
                body -> []
            end,
     {Ground ++ Rule, []};
+%% An annotation's dot, its handle and switch: filled while on, a ring off.
+run(K, A = {_, {L, handle}}, _T, X, Y, #{cw := Cw, ch := Ch})
+  when K =:= ann_on; K =:= ann_off ->
+    S = min(Cw, Ch - 8),
+    Bx = X + 3 * Cw + (Cw - S) / 2, By = Y + (Ch - S) / 2,
+    Dot = case K of
+              ann_on -> [{rect, Bx, By, S, S, S / 2, colour(ann), colour(ann), false}];
+              ann_off -> [{rect, Bx, By, S, S, S / 2, none, colour(ann_frame), false}]
+          end,
+    {Dot, [{X + 3 * Cw, Y, Cw, Ch, L, check} | hit(A, X, Y, 3 * Cw, Ch)]};
+%% A match of find: a box under the text, no width of its own.
+run({K, C, N}, _A, _T, _X, Y, #{cw := Cw, ch := Ch}) when K =:= found; K =:= found_cur ->
+    {[{rect, Cw * C - 1, Y + 1, Cw * N + 2, Ch - 2, 3, fill(K),
+       case K of found_cur -> stroke(cur); found -> none end, false}], []};
+%% A block's head while it is in force: lit as a contact that holds.
+run(state_on, A, T, X, Y, #{cw := Cw, ch := Ch}) ->
+    W = Cw * length(T),
+    {[{rect, X - 2, Y + 1, W + 4, Ch - 2, 3, fill(contact_t), stroke(contact_t), false},
+      {text, X, Y, T, colour(contact_t), true}], hit(A, X, Y, W, Ch)};
 %% A rung's number, its handle: and in its second cell the rule's switch, a
 %% box filled while the rule is on (#disable empties it); a click on it
 %% switches.
@@ -252,6 +271,7 @@ dirs(_) -> [].
 
 shade(rung) -> {25, 23, 19};
 shade(card) -> {19, 22, 29};
+shade(ann) -> {30, 21, 38};
 shade(comment) -> {18, 25, 19};
 shade(inline) -> {27, 21, 30};
 shade(_) -> none.
@@ -260,6 +280,8 @@ fill(cur) -> {58, 52, 20};
 fill(contact_t) -> {28, 70, 28};
 fill(fired) -> {80, 60, 15};
 fill(sel) -> {24, 52, 92};
+fill(found) -> {92, 78, 20};
+fill(found_cur) -> {150, 115, 20};
 fill(_) -> none.
 
 stroke(cur) -> {255, 204, 68};
@@ -294,6 +316,9 @@ colour(menu_sel) -> {255, 255, 255};
 colour(comment_cur) -> {170, 220, 150};
 colour(note) -> {200, 240, 180};
 colour(lineno_off) -> {200, 90, 90};
+colour(ann) -> {196, 140, 236};
+colour(card_off) -> {105, 105, 105};
+colour(ann_frame) -> {140, 100, 180};
 colour(off) -> {95, 95, 95};
 colour(contact_t) -> {170, 255, 170};
 colour(contact_u) -> {170, 170, 170};

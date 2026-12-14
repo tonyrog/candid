@@ -1,0 +1,8 @@
+// Lådan: 1 mm per ms medan bandet går. Givaren ser 2000..2050 mm.
+// Clk startas om varje cykel, så elapsed(Clk) är den här cykelns tid:
+// lådan flyttas så långt som tiden räcker, cykel för cykel.
+#timer Clk 1000 = 1
+#variable Pos:13 = 0
+Clk = 1
+Pos = Pos + elapsed(Clk) ? Motor && Pos < 5000
+Sens = Pos >= 2000 && Pos <= 2050

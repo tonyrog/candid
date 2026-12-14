@@ -626,6 +626,26 @@ annotate_check() ->
     Ps = lists:flatten(io_lib:format("~p", [get(painted)])),
     expect("the simulation's own values in its tab",
            string:str(Ps, "\"v_P\",\"3\"") > 0, Ps),
+    %% Its rules run in every state, as csp runs them -- not only INIT and
+    %% NORMAL as a loose rule of the program -- and it is lit by its own
+    %% lines, not the program's.
+    ok = file:write_file("/tmp/csp_simq.csp", "#digital Open in 1\n#digital Motor out 2\n"
+                         "#states RUN\n#in INIT\n  State = RUN\n#end\nMotor = !Open\n"),
+    ok = file:write_file("/tmp/csp_simq.sim.csp", "#variable P = 0\n"
+                         "P = P + 1 ? Motor\nOpen = P >= 5\n"),
+    {ok, Aq} = candyspeak:parse("/tmp/csp_simq.csp", [sources]),
+    Vq0 = csp_code:control(csp_code:new({?MODULE, ui}, where, {Aq, "/tmp/csp_simq.csp"}, #{},
+                                        #{editor => true,
+                                          sim => {"/tmp/csp_simq.sim.csp", true}}),
+                           "ladder"),
+    Vq1 = csp_code:refresh(csp_code:control(Vq0, "tab=1"),
+                           #{"State" => 3, "Motor" => 1, "P" => 2, "Open" => 0}),
+    Vq = csp_code:fired(Vq1, [{"", "/tmp/csp_simq.sim.csp", 2}]),
+    Lq = csp_code:lights(Vq),
+    expect("the simulation lit in the program's own state: in force, fired, "
+           "nothing of the program's lines",
+           {Lq(2, row), Lq(2, coil), Lq(7, row)} =:= {on, both, none},
+           {Lq(2, row), Lq(2, coil), Lq(7, row)}),
     Sp = "/tmp/csp_simp.csp",
     put(candid_sims, #{}),
     R1 = candid:sim(Sp),
@@ -824,10 +844,92 @@ varp_world_check(Sh) ->
 	   C0 =:= "bad" andalso C1 =:= "ok" andalso
 	   string:find(A1, "-- in csp_varp_world.sim.csp") =/= nomatch andalso
 	   string:find(A0, "-- in") =:= nomatch, {C0, A0, C1, A1}),
+    %% #annotate varp dt: a box on a belt, a sensor that sees 50 mm of it.
+    %% Any cycle time and one long cycle carries it past unseen; 10..20 ms and
+    %% it is caught, by induction -- with INIT always leaving for WAIT, NORMAL
+    %% is no state the lemma lets it start in.
+    Belt = "/tmp/csp_varp_belt.csp", BeltS = "/tmp/csp_varp_belt.sim.csp",
+    BeltSrc = "#digital Start in 1\n#digital Sens in 2\n#digital Motor out 3\n"
+	"#states WAIT RUN STOP\n#in INIT\n  State = WAIT\n#end\n"
+	"#in WAIT\n  State = RUN ? Start\n#end\n#in RUN\n  State = STOP ? Sens\n#end\n"
+	"#in WAIT RUN STOP\n  Motor = State == RUN\n#end\n"
+	"#annotate varp invariant \"Pos <= 2100\"\n",
+    ok = file:write_file(BeltS, "#timer Clk 1000 = 1\n#variable Pos:13 = 0\nClk = 1\n"
+			 "Pos = Pos + elapsed(Clk) ? Motor && Pos < 5000\n"
+			 "Sens = Pos >= 2000 && Pos <= 2050\n"),
+    BeltInv = "--property csp_varp_belt_invariant",
+    ok = file:write_file(Belt, BeltSrc),
+    {ok, Mf} = candyspeak_varp:model(Belt, [{sim, BeltS}]),
+    Rf = candyspeak_varp:prove(Mf, BeltInv, 12, 30, Sh),
+    ok = file:write_file(Belt, BeltSrc ++ "#annotate varp dt max=20 min=10\n"),
+    {ok, Md} = candyspeak_varp:model(Belt, [{sim, BeltS}]),
+    Rd = candyspeak_varp:prove(Md, BeltInv, 12, 30, Sh),
+    expect("any cycle time: the box slides past the sensor; 10..20 ms: proved",
+	   element(1, Rf) =:= found andalso element(1, Rd) =:= proved andalso
+	   string:find(lists:flatten(maps:get(text, Md)), "assume u_dt <= 20;") =/= nomatch,
+	   {Rf, Rd}),
     Eb = candyspeak_varp:model(P, [{sim, P}]),
     expect("a simulation may not declare the program's names",
 	   element(1, Eb) =:= error andalso
-	   element(1, element(2, Eb)) =:= sim_declares, Eb).
+	   element(1, element(2, Eb)) =:= sim_declares, Eb),
+    %% A fault on a switch the world writes: the world writes Closed.true, the
+    %% program reads Closed through the fault. One switch stuck at 1 and the
+    %% motor runs with the door open; two, both needed, and one fault cannot.
+    Door = "/tmp/csp_varp_door.csp", DoorS = "/tmp/csp_varp_door.sim.csp",
+    Dsrc = fun(Two) ->
+		   "#digital Go in 1\n#digital OpenBtn in 5\n#digital Closed in 2\n"
+		       "#digital Closed2 in 6\n#digital Motor out 3\n#digital Door out 4\n"
+		       "Motor = Go && Closed && " ++ [ "Closed2 && " || Two] ++
+		       "!OpenBtn && !Door\nDoor = OpenBtn && !Go\n"
+		       "#annotate varp invariant \"!Motor || DoorPos == 0\"\n"
+		       "#annotate varp Closed stuck0\n#annotate varp Closed stuck1\n"
+		       "#annotate varp Closed2 stuck1\n"
+	   end,
+    ok = file:write_file(DoorS, "#variable DoorPos = 0\n"
+			 "DoorPos = min(DoorPos + 1, 3) ? Door\n"
+			 "DoorPos = max(DoorPos - 1, 0) ? !Door\n"
+			 "Closed = DoorPos == 0\nClosed2 = DoorPos == 0\n"),
+    DoorInv = "--property csp_varp_door_invariant",
+    ok = file:write_file(Door, Dsrc(false)),
+    {ok, Mo} = candyspeak_varp:model(Door, [{sim, DoorS}]),
+    Ro = candyspeak_varp:prove(Mo, DoorInv, 8, 30, Sh),
+    ok = file:write_file(Door, Dsrc(true)),
+    {ok, Mt} = candyspeak_varp:model(Door, [{sim, DoorS}]),
+    Rt = candyspeak_varp:prove(Mt, DoorInv, 8, 30, Sh),
+    To = lists:flatten(maps:get(text, Mo)),
+    expect("faults on a switch the world writes: one switch broken, two proved",
+	   element(1, Ro) =:= found andalso element(1, Rt) =:= proved andalso
+	   string:find(To, "Closed_true") =/= nomatch, {Ro, Rt}),
+    %% The same annotations as keys beside the input: a click is /fault to
+    %% csp, and csp's {faults,...} line lights them.
+    ok = file:write_file(Door, Dsrc(false) ++ "#annotate varp Closed invert delay=2\n"),
+    {ok, DAst} = candyspeak:parse(Door),
+    Besides = [{N, [{Fn, maps:get(label, Fl)} || {{_, Fn, _}, Fl} <- Fs]}
+	       || {beside, {{_, N, _}, _}, Fs} <- candid:rows(DAst ++ candid:fault_keys(DAst))],
+    expect("a fault's key in its input's row, after it, named by its mode",
+	   Besides =:= [{"Closed", [{"Closed:stuck0", "stuck0"}, {"Closed:stuck1", "stuck1"},
+				    {"Closed:invert", "invert"}, {"Closed:delay:2", "delay=2"}]},
+			   {"Closed2", [{"Closed2:stuck1", "stuck1"}]}],
+	   Besides),
+    Lit = candid:fault_vals([{"Closed", ["stuck1", "delay=2"], 1}],
+			    #{"Closed:stuck0" => 1, "Closed2:stuck1" => 0, "Closed" => 1}),
+    expect("csp's faults line: on lit, the one gone out",
+	   lists:sort(Lit) =:= [{"Closed:delay:2", 1}, {"Closed:stuck0", 0},
+				{"Closed:stuck1", 1}], Lit),
+    candid:fault_click(self(), "Closed:delay:2", 0),
+    candid:fault_click(self(), "Closed:stuck1", 1),
+    Sent = [receive {raw, L} -> L after 100 -> none end || _ <- [1, 2]],
+    expect("a click: /fault X mode=N on, /fault X off mode when lit",
+	   Sent =:= ["/fault Closed delay=2", "/fault Closed off stuck1"], Sent),
+    %% csp itself: the key's command breaks the switch, the line says so
+    Csp = csp_exe(),
+    Out = os:cmd("printf '/pause\\n/fault Closed stuck1\\n/step 1\\n/fault\\n/quit\\n' | "
+		 ++ Csp ++ " -i -c 0 -Q -L erlang --no-eeprom --sim=" ++ DoorS ++ " "
+		 ++ Door ++ " 2>&1"),
+    expect("csp: /fault from the key, and the faults line back",
+	   string:find(Out, "{faults,") =/= nomatch andalso
+	   string:find(Out, "{\"Closed\",[\"stuck1\"]") =/= nomatch, Out),
+    ok = file:write_file(Door, Dsrc(false)).
 
 %% `#annotate varp <kind> "candyspeak expression"': parsed by candyspeak,
 %% translated as a guard, and an error when the model cannot say it.
@@ -2930,19 +3032,24 @@ lights_check() ->
            L(7, row), L(7, coil), L(3, coil)},
     expect("lights: x > 3 holds, y > 1 not; rule 1 fired; #in S2 not in force",
            Got =:= {true, false, fired, on, off, none, none}, Got),
+    V2 = csp_code:refresh(V1, #{"x" => 5, "y" => 0, "R1" => 0, "State" => 4}),
+    Gates = {L(6, {gate, {in, ["S2"]}}), (csp_code:lights(V2))(6, {gate, {in, ["S2"]}}),
+             (csp_code:lights(V2))(6, {gate, {'when', X3}})},
+    expect("a block's head: #in S2 off in S1, on in S2; #when x > 3 on",
+           Gates =:= {off, on, on}, Gates),
     %% The editor in the code view: what it saves is the panel's to do. It
     %% starts at the top; Space puts it on the first rung.
     Keys = fun(Ks, Vx) -> lists:foldl(fun(K, Vi) -> csp_code:control(Vi, {key, K}) end,
                                       Vx, Ks) end,
     Acts = fun(Vx) -> element(1, csp_code:actions(Vx)) end,
-    Ve = Keys([$\s, $o] ++ "R1" ++ [enter] ++ "y > 7" ++ [enter, $s], csp_code:control(V, "ladder")),
+    Ve = Keys([$\s, new_rung] ++ "R1" ++ [enter] ++ "y > 7" ++ [enter, save], csp_code:control(V, "ladder")),
     expect("edit: a rung written and s: the file's text, for the panel to save",
            [T || {edit_save, T, _} <- Acts(Ve)] =:=
                [lists:flatten(["#variable x = 5\n#variable y = 0\n#digital R1 out 13\n"
                                "#states S1 S2\nR1 = 1 ? x > 3 && y > 1\nR1 = y > 7\n#in S2\n"
                                "R1 = 0 ? x > 1\n#end\n"])], Acts(Ve)),
     Vp0 = csp_code:new({?MODULE, ui}, where, {Ast, F}, #{}, #{access => patch, editor => true}),
-    Vp = Keys([$\s, $-, $o] ++ "R1" ++ [enter] ++ "y > 7" ++ [enter, $s],
+    Vp = Keys([$\s, $-, new_rung] ++ "R1" ++ [enter] ++ "y > 7" ++ [enter, save],
               csp_code:control(csp_code:refresh(Vp0, #{}), "ladder")),
     expect("patch: what was added and switched, as lines and rules to send",
            [P || P = {patch, _, _} <- Acts(Vp)] =:= [{patch, ["R1 = y > 7"], [{true, 1}]}],
@@ -3018,7 +3125,7 @@ lights_check() ->
     Ks = [Kn("left"), Kn("S-tab"), Kn("a"), Kn("C-z"), Kn("C-q")],
     expect("the browser's keys: a name to caned's command",
            Ks =:= [{code, {key, left}}, {code, {key, shift_tab}}, {code, {key, $a}},
-                   {code, {key, $u}}, none], Ks).
+                   {code, {key, undo}}, {code, {key, quit}}], Ks).
 
 %% The code view's renderer, for csp_code:new/4 in a test: nothing drawn.
 new(ui, where, _Tabs, _Spec) -> #{event => code}.

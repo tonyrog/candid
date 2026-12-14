@@ -46,7 +46,7 @@ loop(S) ->
 paint(S) ->
     {Rows, Cols} = term_size(),
     {S1, Lines} = caned_ui:screen(S, Rows, Cols),
-    Row = fun(L) -> [[[sgr(A), T] || {A, T} <- L], "\e[0m\e[K"] end,
+    Row = fun(L) -> [[[sgr(A), T] || {A, T} <- caned_ui:split_found(L)], "\e[0m\e[K"] end,
     out(["\e[H", lists:join("\r\n", [Row(L) || L <- Lines])]),
     S1.
 
@@ -83,6 +83,14 @@ sgr(comment_cur) -> "\e[0;7;32m";
 sgr(note)    -> "\e[0;1;32m";
 sgr(coil_off) -> "\e[0;2;36m";
 sgr(lineno_off) -> "\e[0;31m";
+sgr(ann)     -> "\e[0;35m";
+sgr(card_off) -> "\e[0;2m";
+sgr(ann_frame) -> "\e[0;2;35m";
+sgr(ann_on)  -> "\e[0;1;35m";
+sgr(ann_off) -> "\e[0;2;35m";
+sgr(found)   -> "\e[0;30;43m";
+sgr(found_cur) -> "\e[0;1;30;103m";
+sgr(state_on) -> "\e[0;1;30;42m";
 sgr(always)  -> "\e[0;90m";
 sgr(always_cur) -> "\e[0;7;90m";
 sgr(always_sel) -> "\e[0;44m";
@@ -114,7 +122,7 @@ byte(Ms) -> receive {byte, B} -> B after Ms -> timeout end.
 
 next_key() ->
     case byte() of
-	eof -> $Q;
+	eof -> quit_anyway;
 	27 ->
 	    case byte(?ESC_MS) of
 		timeout -> esc;
@@ -122,9 +130,18 @@ next_key() ->
 		$O -> ss3(byte());
 		_ -> esc
 	    end;
+	1 -> rung_start;                        % ^A
+	4 -> dup_rung;                          % ^D
+	5 -> rung_end;                          % ^E
+	6 -> find;                              % ^F
 	9 -> tab;
+	11 -> kill_line;                        % ^K
 	13 -> enter;
 	10 -> newline;                          % ^J
+	17 -> quit;                             % ^Q
+	19 -> save;                             % ^S (stty -ixon)
+	25 -> redo;                             % ^Y
+	26 -> undo;                             % ^Z
 	127 -> backspace;
 	8 -> backspace;
 	C -> C
@@ -156,7 +173,12 @@ csi(Acc) ->
 		{"8", $~} -> doc_end;
 		{"1;5", $H} -> doc_start;
 		{"1;5", $F} -> doc_end;
-		{"2", $~} -> $o;                         % Insert: a new rung after
+		{"2", $~} -> new_rung;                   % Insert
+		{"1;5", $C} -> word_right;
+		{"1;5", $D} -> word_left;
+		{"13", $~} -> find_next;                 % F3
+		{"13;2", $~} -> find_prev;
+		{"1;2", $R} -> find_prev;
 		_ -> none
 	    end;
 	B -> csi([B | Acc])
@@ -168,4 +190,6 @@ ss3($C) -> right;
 ss3($D) -> left;
 ss3($H) -> doc_start;
 ss3($F) -> doc_end;
+ss3($Q) -> edit;                                % F2
+ss3($R) -> find_next;                           % F3
 ss3(_) -> none.

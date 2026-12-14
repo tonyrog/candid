@@ -146,7 +146,9 @@ sim_tab({F, On}, Ast, [#{env := GEnv} | _]) ->
 	    N = length([R || {_, R = #{}} <- tagged(Ast, "")]),
 	    All = tagged(SAst, F),
 	    [#{name => case On of true -> "sim"; false -> "sim (off)" end,
-	       rules => [R#{no := No + N} || {none, R = #{no := No}} <- All],
+	       %% in every state, as csp runs it: not a loose rule of the program
+	       rules => [R#{no := No + N, gates := []}
+			 || {none, R = #{no := No}} <- All],
 	       env => merge_env(GEnv, candyspeak_eval:env(SAst)),
 	       prefix => none, vars => vars(SAst), binds => sim,
 	       src => F, sim => On}];
@@ -1168,10 +1170,15 @@ lights(V = #{tabs := Tabs = [Main | _], tab := I, last := Live, fired := Now0,
                     [{Ln, {R, C}} || R = #{line := Ln, file := F} <- Rules,
                                      F =:= Base orelse F =:= ""]
             end,
-    ByLine = maps:from_list(Scope(Main) ++
+    ThisTab = lists:nth(I + 1, Tabs),
+    ByLine = maps:from_list(case ThisTab of
+                                %% its own file: the program's lines are not its
+                                #{binds := sim} -> [];
+                                _ -> Scope(Main)
+                            end ++
                                 case I of
                                     0 -> [];
-                                    _ -> Scope(lists:nth(I + 1, Tabs))
+                                    _ -> Scope(ThisTab)
                                 end ++
                                 %% a module's rungs shown under an object's line
                                 [{{in, P, Ln}, X} || T = #{prefix := P} <- tl(Tabs),
@@ -1179,7 +1186,29 @@ lights(V = #{tabs := Tabs = [Main | _], tab := I, last := Live, fired := Now0,
     Active = fun(#{gates := Gs}, {Env, Last, _, State}) ->
                      lists:all(fun(Gt) -> gate_on(Gt, Env, Last, State) end, Gs)
              end,
-    fun(Ln, What) ->
+    %% a block's head: in the tab's own scope (an object's State on its tab)
+    Here = case {I, ThisTab} of
+               {_, #{binds := sim}} -> none;
+               {0, _} -> Main;
+               _ -> ThisTab
+           end,
+    HereC = case Here of
+                none -> none;
+                #{env := HEnv, prefix := HP} ->
+                    HLast = values(Last0, HP),
+                    {HEnv, HLast, maps:get("State", HLast, 0)}
+            end,
+    fun(_Ln, {gate, G}) ->
+            case HereC of
+                none -> none;
+                {HEnv1, HLast1, HSt} ->
+                    try gate_on(G, HEnv1, HLast1, HSt) of
+                        true -> on;
+                        _ -> off
+                    catch _:_ -> none
+                    end
+            end;
+       (Ln, What) ->
             case maps:find(Ln, ByLine) of
                 error -> none;
                 {ok, {_, {Env, Last, _, _}}} when element(1, What) =:= contact ->

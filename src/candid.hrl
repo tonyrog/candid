@@ -12,3 +12,8 @@
 -define(PLOT_W,   240).            % px, square
 -define(PLOT_BG,  {16, 20, 16}).
 -define(PAD,        4).            % inset, so a full-scale dot is a whole dot
+
+%% The frame round the view that has the keys: the code view, a pane in
+%% the dock. One colour in every renderer.
+-define(FOCUS, "#4a9eff").
+-define(FOCUS_RGB, {74, 158, 255}).

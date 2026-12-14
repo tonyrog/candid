@@ -332,6 +332,22 @@ Its rules are a tab, `sim`, after the objects. The bar's `sim` group loads
 another (`load...`), stops running it but keeps it (`on/off`) and drops it
 (`unload`); each starts the program again.
 
+### Faults while it runs
+
+The program's fault modes (`#annotate varp DoorClosed stuck0 stuck1`) on an
+input are keys in that input's row, after it: `stuck0` and `stuck1` beside
+the DoorClosed lamp. A click sends `/fault DoorClosed stuck0` to csp, and
+again `/fault DoorClosed off stuck0`; csp breaks the input between the world
+and the program (the manual's "Faults (host only)"), and the program reads it
+through the fault from the next cycle, with no restart. With or without a
+simulation: an input driven by a button can be broken too.
+
+The keys light from csp's `{faults,...}` line, so they show what csp does,
+however the fault came: a simulation's own `set_fault(DoorClosed2, stuck0)
+? Trips == 2` lights its key when it happens. stuck0, stuck1, stuck=V,
+invert, offset=D, frozen, delay=N and noise run; drift is varp's only. An
+annotation commented out has no key.
+
 ## The bar
 
 At the top are the program chooser (every `.csp` file in candid's `demo/`
@@ -460,6 +476,58 @@ What the colours mean:
 * **Outlined coil:** the rule fires on the next step.
 * **Faded row:** the row sits in a block that is not active. A rule outside
   every block counts as `#in INIT NORMAL`, as in csp.
+
+### Writing in it
+
+The code view is the editor (caned). The view that has the keys has a blue
+frame round it -- the code view, or a pane in the dock -- so it is clear
+where a key goes. A click gives the code view the keys.
+
+Writing is typing. A letter, a digit, `(`, `_`, `"` or `~` on a contact or
+a coil writes that cell anew, beginning with it; **F2** (or a double click)
+writes it as it is. The text is edited in the status line, the rung redrawn
+as it parses while you type:
+
+| Key | While writing a cell |
+|---|---|
+| ← → | the caret; at the text's end, on to the next cell |
+| Home End, C-a C-e | the start, the end of the text |
+| C-← C-→ (M-b M-f) | a word back, on |
+| Backspace, Del (C-d) | a character |
+| C-k | to the end of the text |
+| `(` | `()`, the caret inside; `)` types over it; Backspace in `()` takes both |
+| Tab | completes a name, a part, a value offered; with nothing to complete, the next cell |
+| ↑ ↓, Tab, ⏎ | take it and go on |
+| Esc | leave the cell as it was |
+
+**Leaving a cell takes what is written**, made whole by holes where it is
+not finished: `A &&` becomes `A && _`, `max(x,` becomes `max(x, _)`. A hole
+is no error -- the file saves, csp says the program is not finished, Tab
+goes to the next one. Only text that is wrong as it stands (`x y`) is not
+taken: the caret stays and the status line says why. `A && B` written in
+one cell is two contacts in series once it is taken.
+
+On a rung, with nothing being written:
+
+| Key | |
+|---|---|
+| ⏎, ⇧⏎ | a new rung after, before (its coil asked first) |
+| `&`, `|` | a contact in series, a branch in parallel, written next |
+| `!` | the contact normally closed / open |
+| Del | the contact out |
+| C-d | the rung again under it, the cursor on the same cell |
+| C-k | the rung out |
+| `-` | the rule off (`#disable`), on |
+| C-z, C-y | undo, redo |
+| C-s | save |
+| C-f, F3 | find, the next match |
+| `*` | every line the name under the cursor is on |
+
+The single-letter commands of before (`e`, `x`, `o`, `D`, `u`, `s`, `q`)
+are gone: a letter writes. With `{keys, [emacs]}` in the settings the
+Emacs keys are there as well: C-f C-b C-n C-p, C-a C-e, M-b M-f, C-k, C-o a
+new rung, M-d the rung again, C-s find, C-/ undo, C-x C-s save. In a
+browser C-w and C-n stay the browser's.
 
 ### Watch
 

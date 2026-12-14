@@ -32,23 +32,30 @@ defaults() ->
      {"S-left", shift_left}, {"S-right", shift_right},
      {"M-up", alt_up}, {"M-down", alt_down},
      {"return", enter}, {"S-return", newline}, {"escape", esc},
-     {"backspace", backspace}, {"delete", del}, {"insert", $o},
+     {"backspace", backspace}, {"delete", del}, {"insert", new_rung},
      {"tab", tab}, {"S-tab", shift_tab},
      {"pgup", page_up}, {"pgdn", page_down},
      {"home", doc_start}, {"end", doc_end},
      {"C-home", doc_start}, {"C-end", doc_end},
+     {"C-left", word_left}, {"C-right", word_right},
      {"C-c", copy}, {"C-x", cut}, {"C-v", paste}, {"C-j", newline},
-     {"C-z", $u}, {"C-r", 18}, {"C-s", $s}].
+     {"C-z", undo}, {"C-y", redo}, {"C-s", save}, {"C-q", quit},
+     {"C-d", dup_rung}, {"C-k", kill_line}, {"f2", edit}, {"C--", rule_switch},
+     {"C-f", find}, {"f3", find_next}, {"S-f3", find_prev}].
 
 %% Emacs's keys, as far as caned has their like. C-g, as Esc, leaves what
-%% is being written; C-k takes the rung out.
+%% is being written; C-k kills to the end of what is written, on a rung the
+%% rung; M-d duplicates the rung (C-d is a character out).
 emacs() ->
     [{"C-f", right}, {"C-b", left}, {"C-n", down}, {"C-p", up},
      {"C-a", rung_start}, {"C-e", rung_end}, {"M-<", doc_start}, {"M->", doc_end},
+     {"M-b", word_left}, {"M-f", word_right},
      {"C-v", page_down}, {"M-v", page_up},
-     {"C-d", del}, {"C-k", $D}, {"C-o", $o}, {"C-g", esc}, {"C-m", enter},
+     {"C-d", del}, {"C-k", kill_line}, {"C-o", new_rung}, {"C-g", esc}, {"C-m", enter},
+     {"M-d", dup_rung},
      {"C-w", cut}, {"M-w", copy}, {"C-y", paste},
-     {"C-/", $u}, {"C-x u", $u}, {"C-x C-s", $s}, {"C-x C-c", $q}].
+     {"C-s", find}, {"C-r", find_prev},
+     {"C-/", undo}, {"C-_", undo}, {"C-x u", undo}, {"C-x C-s", save}, {"C-x C-c", quit}].
 
 %% The table: the defaults, Overrides ([{Name, Command}] and emacs) over
 %% them, a later one over an earlier.
@@ -134,6 +141,8 @@ special(?WXK_NUMPAD_HOME) -> "home";
 special(?WXK_END) -> "end";
 special(?WXK_NUMPAD_END) -> "end";
 special(?WXK_F1) -> "f1";
+special(?WXK_F2) -> "f2";
+special(?WXK_F3) -> "f3";
 special(_) -> none.
 
 %%% ------------------------------------------------------------ show

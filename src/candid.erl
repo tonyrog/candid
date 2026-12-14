@@ -22,9 +22,12 @@
 
 -module(candid).
 
+-define(SIM_FAULTS, ["stuck0", "stuck1", "stuck", "invert", "offset", "frozen", "delay", "noise"]).
+
 -export([start/0, start/2]).
 -export([run/2, run/3, run_ui/2, run_ui/3]).
 -export([frac/2, drivable/2, shorten/1, priv_dir/0]).  % for the renderers
+-export([fault_keys/1, fault_vals/2, fault_click/3]).  % for the tests
 -export([widgets/1, sim_writes/1, driven/2, csp_files/1, sim/1, sim_bar/2, sim_own/1, rgb565/1, hue/1]).   % tests, introspection
 -export([plots/1, eng/2, period/0, keep/2, rows/1, rows/3]). % tests
 -export([looks/1, colour/3, warn_annotations/1]).    % tests, introspection
@@ -115,7 +118,7 @@ render(U, Where, File, Side0) ->
     Root = ui(U, clear, [Where]),
     case candyspeak:parse(File) of
 	{ok, Ast0} ->
-	    Ast = driven(Ast0, sim_writes(File)) ++ sim_own(File),
+	    Ast = driven(Ast0, sim_writes(File)) ++ sim_own(File) ++ fault_keys(Ast0),
 	    build(U, Where, Root, File, widgets(Ast), Ast, Side);
 	_Error ->
 	    %% candyspeak said why, on this process's output: in the log.
@@ -533,6 +536,75 @@ csp_files(File) ->
 	Sim -> ["--sim=" ++ Sim, File]
     end.
 
+%%% FAULTS. The program's `#annotate varp X stuck1 ...' on an input are keys
+%%% beside it: a click is `/fault X stuck1' to csp, and again `/fault X off
+%%% stuck1'. csp breaks the input between the world and the program -- the
+%%% world goes on writing X.true, the program reads X through the faults on
+%%% (csp_rt.c) -- and says which are on in its {faults,...} line: what lights
+%%% the keys, so they show what csp does, set from here or by the simulation's
+%%% own set_fault(X, mode) under a guard. A key is named "X:mode" or
+%%% "X:mode:N" (offset=1000 is "X:offset:1000"); no name of the program's has
+%%% a colon.
+
+%% The keys, as declarations the panel turns into widgets like any other:
+%% a toggle per mode, beside its input.
+fault_keys(Ast) ->
+    Ins = [N || {K, _, {'WORD', _, N}, scalar, _, Opts, _} <- Ast,
+		K =:= digital orelse K =:= analog, is_input(Opts)],
+    Fs = merge_modes(
+	   [{X, Ms} || {annotate, _, {'WORD', _, "varp"}, {'WORD', _, X}, KVs} <- Ast,
+		       is_list(KVs), lists:member(X, Ins),
+		       Ms <- [[{K, fault_value(V)} || {{'WORD', _, K}, V} <- KVs,
+						      lists:member(K, ?SIM_FAULTS)]],
+		       Ms =/= []]),
+    lists:append(
+      [[{digital, 0, {'WORD', 0, Key}, scalar, default, [{dir, in}], []},
+	{annotate, 0, {'WORD', 0, "panel"}, {'WORD', 0, Key},
+	 [{{'WORD', 0, "kind"}, {'WORD', 0, "toggle"}},
+	  {{'WORD', 0, "beside"}, {'WORD', 0, X}},
+	  {{'WORD', 0, "color"}, {'WORD', 0, "red"}},
+	  {{'WORD', 0, "label"}, {'STR', 0, Label}}]}]
+       || {X, Ms} <- Fs, {M, V} <- Ms,
+	  {Key, Label} <- [case V of
+			       true -> {X ++ ":" ++ M, M};
+			       N -> {X ++ ":" ++ M ++ ":" ++ integer_to_list(N),
+				     M ++ "=" ++ integer_to_list(N)}
+			   end]]).
+
+is_input(Opts) when is_list(Opts) ->
+    lists:any(fun({dir, D}) -> D =:= in orelse D =:= inout;
+		 (in) -> true;
+		 (_) -> false
+	      end, Opts);
+is_input(_) -> false.
+
+%% csp's {faults,...}: the keys on lit, the ones that were and are not out.
+fault_vals(Fs, Last) ->
+    On = [Key || {X, Ms, _True} <- Fs, M <- Ms,
+		 Key <- [X ++ ":" ++ lists:flatten(string:replace(M, "=", ":"))]],
+    [{K, 0} || {K, V} <- maps:to_list(Last), V =/= 0, lists:member($:, K),
+	       not lists:member(K, On)] ++
+	[{K, 1} || K <- On].
+
+%% A click on a key: on is /fault X mode, off is /fault X off mode.
+fault_click(Link, Key, Cur) ->
+    [X, M | N] = string:split(Key, ":", all),
+    Mode = case N of [] -> M; [V] -> M ++ "=" ++ V end,
+    csp_link:raw(Link, case Cur of
+			   0 -> "/fault " ++ X ++ " " ++ Mode;
+			   _ -> "/fault " ++ X ++ " off " ++ M
+		       end).
+
+fault_value(true) -> true;
+fault_value({'INT', _, S}) -> list_to_integer(S);
+fault_value({'-', _, {'INT', _, S}}) -> -list_to_integer(S);
+fault_value(_) -> true.
+
+%% One signal's modes from several lines, as one.
+merge_modes(Fs) ->
+    Xs = lists:usort([X || {X, _} <- Fs]),
+    [{X, lists:append([Ms || {X1, Ms} <- Fs, X1 =:= X])} || X <- Xs].
+
 %% The names the simulation writes -- `FloorSens[2]' as `FloorSens'.
 sim_writes(File) ->
     case sim_of(File) of
@@ -671,6 +743,9 @@ ann_value(V)                 -> V.
 		   %% a keypad: its buttons and their grid, said on the group's own
 		   %% name, and on a button the group it belongs to
 		   "buttons", "layout", "group",
+		   %% a widget in another's row, after it: a fault's switch
+		   %% beside the input it breaks
+		   "beside",
 		   %% an array's row: empty cells before its first element
 		   "offset"]).
 
@@ -1246,7 +1321,13 @@ rows(Ast) ->
     rows([W || W <- widgets(Ast), element(1, W) =/= pixel, not is_plot(W)],
 	 looks(Ast), annotations(Ast)).
 
-rows(Rest, Looks, Ann) ->
+rows(Rest0, Looks, Ann) ->
+    %% beside=X: in X's row, after it -- when X has a row of its own
+    Names = [N || {_, N, _} <- Rest0],
+    Beside = fun(N) -> to_text(maps:get("beside", maps:get(N, Ann, #{}), "")) end,
+    Besides = [{Beside(N), {W, maps:get(N, Looks)}} || W = {_, N, _} <- Rest0,
+							lists:member(Beside(N), Names)],
+    Rest = [W || W = {_, N, _} <- Rest0, not lists:member(Beside(N), Names)],
     Gs = groups(Rest, Ann),
     Of = maps:from_list([{N, Id} || {Id, Ns} <- Gs, N <- Ns]),
     {Out, _} =
@@ -1259,7 +1340,11 @@ rows(Rest, Looks, Ann) ->
 			      false -> {[strip(Base, Rest, Looks, Ann) | Acc],
 					[{strip, Base} | Done]}
 			  end;
-		      {error, none} -> {[{W, maps:get(N, Looks)} | Acc], Done};
+		      {error, none} ->
+			  case [F || {T, F} <- Besides, T =:= N] of
+			      [] -> {[{W, maps:get(N, Looks)} | Acc], Done};
+			      Fs -> {[{beside, {W, maps:get(N, Looks)}, Fs} | Acc], Done}
+			  end;
 		      {{ok, Id}, _} ->
 			  case lists:member(Id, Done) of
 			      true  -> {Acc, Done};
@@ -1893,6 +1978,9 @@ loop(U, Link, S) ->
 	{csp_clock, N, Ms} ->
 	    loop(U, Link, S#{clock := {N, Ms}});
 
+	{csp_faults, _N, Fs} ->
+	    loop(U, Link, update(U, S, fault_vals(Fs, maps:get(last, S))));
+
 	{candid_pane, P, On} ->
 	    pane_button(U, maps:get(run, S), P, On),
 	    loop(U, Link, S);
@@ -2241,7 +2329,10 @@ set_widget(Link, S, Data) ->
 	    csp_link:set(Link, Name, Val);
 	[Name] ->
 	    Cur = maps:get(Name, maps:get(last, S), 0),
-	    csp_link:set(Link, Name, case Cur of 0 -> 1; _ -> 0 end)
+	    case lists:member($:, Name) of
+		true -> fault_click(Link, Name, Cur);     % a fault's key
+		false -> csp_link:set(Link, Name, case Cur of 0 -> 1; _ -> 0 end)
+	    end
     end.
 
 %% What the code view asked csp for: a replayed trace's reset, inputs and
@@ -2412,6 +2503,7 @@ flush() ->
 	{csp_state, _, _} -> flush();
 	{csp_fired, _, _} -> flush();
 	{csp_clock, _, _} -> flush();
+	{csp_faults, _, _} -> flush();
 	{csp_exit, _}     -> flush();
 	{csp_link, _}     -> flush();
 	{csp_program, _, _} -> flush();

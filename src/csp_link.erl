@@ -155,10 +155,14 @@ loop(S = #{port := Port, owner := Owner, buf := Buf, run := Run,
 	tick ->
 	    cmd(Port, "/step 1\n"),
 	    loop(S#{pending := []});
-	%% Paused already, and stays so: run is the panel ticking.
+	%% Paused already, and stays so: run is the panel ticking. Its clock is
+	%% held while the panel does not tick, so a timer goes on from where it
+	%% was -- not run out by however long the pause was.
 	pause ->
+	    cmd(Port, "/clock\n"),
 	    loop(S#{run := false});
 	resume ->
+	    cmd(Port, "/clock run\n"),
 	    loop(S#{run := true});
 	{step, N} ->
 	    cmd(Port, ["/step ", integer_to_list(N), "\n"]),
@@ -441,7 +445,7 @@ fmt(V) when is_list(V)    -> V.
 feed(Owner, [], Line) ->
     case string:find(Line, "{state,") of
 	nomatch ->
-	    case one_line(Line, ["{fired,", "{clock,"]) of
+	    case one_line(Line, ["{fired,", "{clock,", "{faults,"]) of
 		nomatch -> said(Owner, Line), [];
 		F       -> emit(Owner, F), []
 	    end;
@@ -492,6 +496,7 @@ emit(Owner, Text) ->
 		{ok, {state, N, Vals}} -> Owner ! {csp_state, N, flat(Vals)};
 		{ok, {fired, N, Rs}}   -> Owner ! {csp_fired, N, Rs};
 		{ok, {clock, N, Ms}}   -> Owner ! {csp_clock, N, Ms};
+		{ok, {faults, N, Fs}}  -> Owner ! {csp_faults, N, Fs};
 		_                      -> ok
 	    end;
 	_ -> ok

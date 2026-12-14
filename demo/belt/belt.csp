@@ -1,0 +1,27 @@
+// Ett band för en låda fram till en givare och stannar där. Givaren ser
+// lådan på 50 mm av bandet; programmet hör den en cykel sent och motorn
+// står cykeln därpå -- så hur långt lådan glider beror på cykeltiden.
+// Världen, bandet och lådan, är belt.sim.csp.
+#digital Start in 1
+#digital Sens in 2          // lådan framför givaren
+#digital Motor out 3
+#states WAIT RUN STOP
+
+#in INIT
+  State = WAIT
+#end
+#in WAIT
+  State = RUN ? Start
+#end
+#in RUN
+  State = STOP ? Sens
+#end
+#in WAIT RUN STOP
+  Motor = State == RUN
+#end
+
+// Lådan stannar före 2100 mm -- i belt.sim.csp:s värld, och bara om en
+// cykel tar 10..20 ms. Ta bort dt-raden: varp hittar en lång cykel som bär
+// lådan förbi fönstret.
+#annotate varp invariant "Pos <= 2100"
+#annotate varp dt max=20 min=10

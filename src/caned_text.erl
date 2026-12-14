@@ -30,9 +30,12 @@ expr(Text) ->
 	{error, {_, M, D}, _} -> {error, lists:flatten(M:format_error(D))}
     end.
 
-%% The tokens made whole: a hole where an operand is missing at the end, and
-%% a `)' for every `(' still open.
-complete(Toks) ->
+%% The tokens made whole: a hole where an operand is missing -- at the end,
+%% and before a `)' or a `,' (the editor puts a `(''s `)' in at once, so
+%% `max(x,' is `max(x,)' while it is typed) -- and a `)' for every `('
+%% still open. A call's own `()' is no missing operand: `tick()'.
+complete(Toks0) ->
+    Toks = inner(Toks0, none),
     Hole = case Toks of
 	       [] -> [{hole, 1}];
 	       _ ->
@@ -46,3 +49,13 @@ complete(Toks) ->
 			  (_, N) -> N
 		       end, 0, Toks),
     Toks ++ Hole ++ lists:duplicate(max(Open, 0), {')', 1}).
+
+inner([A, B | Rest], Prev) ->
+    case missing(A, Prev) andalso lists:member(element(1, B), [')', ',']) of
+	true -> [A, {hole, 1} | inner([B | Rest], A)];
+	false -> [A | inner([B | Rest], A)]
+    end;
+inner(Toks, _) -> Toks.
+
+missing({'(', _}, {'WORD', _, _}) -> false;
+missing(T, _) -> lists:member(element(1, T), ?OPS).

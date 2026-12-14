@@ -139,7 +139,12 @@ dock_pane(Ws, Title, Where) ->
 		      " d.style.filter = window.candidFilter || 'none';"
 		      " document.body.appendChild(d); }"
 		      " if (left) d.insertBefore(e, d.firstChild);"
-		      " else d.appendChild(e); }"),
+		      " else d.appendChild(e);"
+		      %% the pane with the keys framed, as the code view is
+		      " e.addEventListener('focusin', function() {"
+		      "   e.style.boxShadow = 'inset 0 0 0 2px " ++ ?FOCUS ++ "'; });"
+		      " e.addEventListener('focusout', function() {"
+		      "   e.style.boxShadow = ''; }); }"),
     wse:cast(Ws, Attach, "call", [null, Box, Where =:= left]),
     {Box, Close}.
 
@@ -567,7 +572,11 @@ btn_style(Active) ->
 %% A row per widget: the label, then the control. The lamp node is what we
 %% restyle when the value changes, so it is what we keep -- together with the
 %% look, which says what colour to restyle it with and how to print the number.
-row(Ws, Root, {Kind, Name, _W}, Look) ->
+row(Ws, Root, W, Look) -> element(2, hd(row(Ws, Root, W, Look, []))).
+
+%% The row, and after the control the widgets beside it: keys that light,
+%% named by their labels (a fault's switch: `stuck1').
+row(Ws, Root, {Kind, Name, _W}, Look, Beside) ->
     Row = wse:createElement(Ws, "div"),
     wse:setStyle(Ws, Row, "margin:6px 0;font:14px monospace"),
     Label = wse:createElement(Ws, "span"),
@@ -586,9 +595,21 @@ row(Ws, Root, {Kind, Name, _W}, Look) ->
 	       meter   -> meter(Ws, Row, Look);
 	       value   -> value_out(Ws, Row, Look)
 	   end,
+    Keys = [begin
+		 Gap = wse:createElement(Ws, "span"),
+		 wse:setStyle(Ws, Gap, "display:inline-block;width:6px"),
+		 wse:appendChild(Ws, Row, Gap),
+		 {switch, B, Hue, Idle} = case K of
+					      push -> push(Ws, Row, N, L);
+					      _ -> switch(Ws, Row, N, L)
+					  end,
+		 wse:set(Ws, B, "textContent", candid_wse:u(maps:get(label, L))),
+		 {N, {key, B, Hue, Idle}}
+	     end || {{K, N, _}, L} <- Beside],
     wse:appendChild(Ws, Root, Row),
-    Node.
+    [{Name, Node} | Keys].
 
+row_nodes(Ws, Left, {beside, {W, Look}, Fs}) -> row(Ws, Left, W, Look, Fs);
 row_nodes(Ws, Left, {keypad, Pad}) -> keypad(Ws, Left, Pad);
 row_nodes(Ws, Left, {group, G}) -> group(Ws, Left, G);
 row_nodes(Ws, Left, {strip, S}) -> array_row(Ws, Left, S);

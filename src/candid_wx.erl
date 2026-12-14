@@ -676,7 +676,11 @@ beams(_DC, [], _Beam, _Dot, _Step) -> ok.
 %%% ------------------------------------------------------------ building
 
 %% A row per widget: the label, then the control.
-row(H, Left, {Kind, Name, _W}, Look) ->
+row(H, Left, W, Look) -> element(2, hd(row(H, Left, W, Look, []))).
+
+%% The row, and after the control the widgets beside it: keys that light,
+%% named by their labels (a fault's switch: `stuck1').
+row(H, Left, {Kind, Name, _W}, Look, Beside) ->
     LS = wxWindow:getSizer(Left),
     Row = wxBoxSizer:new(?wxHORIZONTAL),
     {Frame, Label} = frame_box(Left, maps:get(label, Look)),
@@ -696,9 +700,19 @@ row(H, Left, {Kind, Name, _W}, Look) ->
 	       meter   -> meter(H, Left, Row, Look);
 	       value   -> value_out(H, Left, Row, Look)
 	   end,
+    Keys = [begin
+		 wxSizer:addSpacer(Row, 6),
+		 {switch, B, Hue, Idle} = case K of
+					      push -> push(H, Left, Row, N, L);
+					      _ -> switch(H, Left, Row, N, L)
+					  end,
+		 btn_label(H, B, maps:get(label, L)),
+		 {N, {key, B, Hue, Idle}}
+	     end || {{K, N, _}, L} <- Beside],
     wxSizer:add(LS, Row, [{flag, ?wxALL}, {border, 4}]),
-    Node.
+    [{Name, Node} | Keys].
 
+row_nodes(H, Left, {beside, {W, Look}, Fs}) -> row(H, Left, W, Look, Fs);
 row_nodes(H, Left, {keypad, Pad}) -> keypad(H, Left, Pad);
 row_nodes(H, Left, {group, G}) -> group(H, Left, G);
 row_nodes(H, Left, {strip, S}) -> array_row(H, Left, S);
@@ -721,6 +735,7 @@ labels(Rows, Pixels, Plots) ->
 	[maps:get(id, G) || G <- Plots].
 
 row_labels({keypad, #{label := L}}) -> [L];
+row_labels({beside, {_W, Look}, _}) -> [maps:get(label, Look)];
 row_labels({strip, #{label := L}}) -> [L];
 row_labels({group, #{label := L, rows := Rs}}) ->
     [L | [maps:get(label, Look) || {_, Look} <- Rs]];
