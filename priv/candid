@@ -29,4 +29,9 @@ else
     ARG=`join $P $1`
 fi
        
-exec $ERL -noshell -pa "$D/ebin" -pa "$CANDYSPEAK/ebin" $PA -s can -config $CANDID/candid.config -s candid_wx start $ARG
+# The host's own on top of candid.config: a Mac has no SocketCAN.
+CONFIG="-config $CANDID/candid.config"
+OS=`uname -s | tr A-Z a-z`
+[ -f "$CANDID/candid_$OS.config" ] && CONFIG="$CONFIG -config $CANDID/candid_$OS.config"
+
+exec $ERL -noshell -pa "$D/ebin" -pa "$CANDYSPEAK/ebin" $PA -s can $CONFIG -s candid_wx start $ARG

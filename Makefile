@@ -16,6 +16,9 @@ RESTER ?= $(HOME)/erlang/rester
 VARP   ?= $(HOME)/erlang/varp
 
 ERLC   = erlc
+# The host's own on top of candid.config: a Mac has no SocketCAN.
+CONFIG = -config candid.config \
+	 $(if $(wildcard candid_$(shell uname -s | tr A-Z a-z).config),-config candid_$(shell uname -s | tr A-Z a-z).config)
 EBIN   = ebin
 PA     = -pa $(EBIN) -pa $(CANDYSPEAK)/ebin -pa $(WSE)/ebin -pa $(UART)/ebin \
 	 -pa $(ELLM)/ebin -pa $(RESTER)/ebin -pa $(VARP)/ebin
@@ -30,11 +33,11 @@ csp_tools:
 	@$(MAKE) --no-print-directory -s -C $(CANDYSPEAK)/utils
 
 run: all
-	erl -s can $(PA) -s candid -config candid.config
+	erl -s can $(PA) -s candid $(CONFIG)
 
 # The same panel in a window of its own (wx), no browser.
 wx: all
-	erl -s can $(PA) -s candid_wx -config candid.config
+	erl -s can $(PA) -s candid_wx $(CONFIG)
 
 # The stub wse must shadow the real one. Each -pa prepends, so the LAST one
 # given wins -- test/ebin goes at the end, not the front.

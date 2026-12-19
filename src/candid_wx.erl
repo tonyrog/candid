@@ -37,11 +37,13 @@
 	 menu_set/3]).
 -export([paint/3, follow/3, trace_clear/2, trace_column/3, plot/4]).
 -export([fg/3, bg/3, tc/2]).
+-export([focus_ring/3, ring_on/3]).                % where the keys go
 -export([colour/1, mix/3, font/1, label/2, relayout_up/1, canvas/4, redraw/3, register/3, register/4,
 	 forget/2, lookup/2, frame_box/2, text/4]).
 -export([dock_pane/4, dock_show/3, in_scope/3, lookup_scope/2]).                % the log's and the chat's                          % csp_code_wx's
 
 -define(BG,      {18, 18, 18}).
+-define(RING,    2).                % the focus ring, px
 -define(INK,     {221, 221, 221}).
 -define(DIM,     {136, 136, 136}).
 -define(LABEL_W, 110).
@@ -77,7 +79,10 @@ start(File) ->
     _ = application:load(candid),
     spawn(fun() ->
 		  Wx = wx:new(),
-		  F = wxFrame:new(Wx, ?wxID_ANY, "candid", [{size, {1400, 900}}]),
+		  %% Inside the screen's room, the menu bar's and the dock's
+		  %% left out: at 900 high on a 790 high laptop the title bar
+		  %% went under the menu bar, out of reach.
+		  F = wxFrame:new(Wx, ?wxID_ANY, "candid", room({1400, 900})),
 		  ok = wxFrame:connect(F, close_window),
 		  %% The dock: the log's and the chat's panes, under the panel
 		  %% and outside what a rebuild tears down.
@@ -104,6 +109,15 @@ start(File) ->
 		      error -> ok
 		  end
 	  end).
+
+%% The frame's size and place: {W, H} or as much as the main display has
+%% room for, in the middle of that room.
+room({W, H}) ->
+    D = wxDisplay:new(),
+    {X, Y, Cw, Ch} = wxDisplay:getClientArea(D),
+    wxDisplay:destroy(D),
+    {W1, H1} = {min(W, Cw), min(H, Ch)},
+    [{size, {W1, H1}}, {pos, {X + (Cw - W1) div 2, Y + (Ch - H1) div 2}}].
 
 %% Who draws the code view, the chat and the log here.
 code_view() -> csp_code_wx.
@@ -466,7 +480,14 @@ panel1(H, Root, #{rows := Rows, pixels := Pixels, plots := Plots0,
     wxSizer:add(RS, Top, [{flag, ?wxEXPAND bor ?wxALL}, {border, 2}]),
     Main = wxBoxSizer:new(?wxHORIZONTAL),
     Left = scrolled(Root),
-    Right = scrolled(Root),
+    %% the code view in a ring that says where the keys go (ring_on/3,
+    %% csp_code_wx): its canvas is many screens tall, the ring is what is seen
+    Ring = ring(H, Root),
+    Right = scrolled(Ring),
+    %% a ground of its own: without one a Mac shows the ring's through it
+    bg(H, Right, ?BG),
+    wxSizer:add(wxWindow:getSizer(Ring), Right, [{proportion, 1}, {flag, ?wxEXPAND bor ?wxALL},
+						  {border, ?RING}]),
     wxWindow:setMinSize(Left, {420, -1}),
     wxSizer:add(Main, Left, [{flag, ?wxEXPAND}]),
     %% The code view's head -- its tabs, its zoom -- over it, not scrolled.
@@ -476,7 +497,7 @@ panel1(H, Root, #{rows := Rows, pixels := Pixels, plots := Plots0,
     wxWindow:hide(Head),
     %% as wide as the column: the tabs wrap in it (csp_code_wx)
     wxSizer:add(RCol, Head, [{flag, ?wxBOTTOM bor ?wxEXPAND}, {border, 6}]),
-    wxSizer:add(RCol, Right, [{proportion, 1}, {flag, ?wxEXPAND}]),
+    wxSizer:add(RCol, Ring, [{proportion, 1}, {flag, ?wxEXPAND}]),
     wxSizer:add(Main, RCol, [{proportion, 1}, {flag, ?wxEXPAND bor ?wxLEFT},
 			     {border, 24}]),
     wxSizer:add(RS, Main, [{proportion, 1}, {flag, ?wxEXPAND}]),
@@ -503,7 +524,44 @@ panel1(H, Root, #{rows := Rows, pixels := Pixels, plots := Plots0,
     #{nodes => maps:from_list(RowNodes ++ PixNodes ++ PlotNodes),
       plots => Plots, trace => Trace, trace_box => TraceBox,
       state_box => StateBox, clock_box => Clock, link_box => LinkBox,
-      code => #{code => Right, head => Head, status => {Top, Status}, top => {Top, TopS}}}.
+      code => #{code => Right, ring => Ring, head => Head, status => {Top, Status}, top => {Top, TopS}}}.
+
+%%% ------------------------------------------------------------ where the keys go
+%%%
+%%% A ring of ?RING px round what takes the keys, the focus colour while it
+%%% has them: the code view, the chat's line, the solver's lines, the log.
+%%% Not the toolkit's own focus ring, which a coloured text field does not
+%%% get, and not the code view's own ground, which fills all of the view
+%%% below a short program.
+
+%% A window made by Make(Ring) in a ring of its own, the ring lit while the
+%% window has the keys. {Ring, Window}: the ring goes in the sizer.
+focus_ring(H, Parent, Make) ->
+    Ring = ring(H, Parent),
+    W = Make(Ring),
+    wxSizer:add(wxWindow:getSizer(Ring), W, [{proportion, 1}, {flag, ?wxEXPAND bor ?wxALL},
+					      {border, ?RING}]),
+    [wxWindow:connect(W, Ev, [{callback, fun(_E, O) ->
+						 ring_on(H, Ring, Ev =:= set_focus),
+						 wxEvent:skip(O)
+					 end}]) || Ev <- [set_focus, kill_focus]],
+    {Ring, W}.
+
+ring(H, Parent) ->
+    Ring = wxPanel:new(Parent),
+    bg(H, Ring, ?BG),
+    wxWindow:setSizer(Ring, wxBoxSizer:new(?wxVERTICAL)),
+    Ring.
+
+%% Lit or not. Only a ring still known: a focus lost as the page is torn
+%% down comes after its ids went, and a window that is gone is a segfault.
+ring_on(H = #{ids := Ids}, Ring, On) ->
+    case ets:member(Ids, {colour, Ring, bg}) of
+	true ->
+	    bg(H, Ring, case On of true -> ?FOCUS_RGB; false -> ?BG end),
+	    wxWindow:refresh(Ring);
+	false -> ok
+    end.
 
 scrolled(Parent) ->
     W = wxScrolledWindow:new(Parent),

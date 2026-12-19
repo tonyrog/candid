@@ -25,7 +25,7 @@
 new(H, Where, Tabs, Opts) -> wx:batch(fun() -> new1(H, Where, Tabs, Opts) end).
 
 new1(H, Where, Tabs, #{colours := Colours}) ->
-    #{code := Right, head := TabsP, status := {Top, _}, top := {Top, TopS}} = Where,
+    #{code := Right, ring := Ring, head := TabsP, status := {Top, _}, top := {Top, TopS}} = Where,
     Box = wxPanel:new(Right),
     BoxS = wxBoxSizer:new(?wxVERTICAL),
     wxWindow:setSizer(Box, BoxS),
@@ -67,7 +67,7 @@ new1(H, Where, Tabs, #{colours := Colours}) ->
     Body = wxPanel:new(Box),
     wxWindow:setSizer(Body, wxBoxSizer:new(?wxVERTICAL)),
     wxSizer:add(BoxS, Body, []),
-    Canvas = canvas(H, Box, Right),
+    Canvas = canvas(H, Box, Right, Ring),
     candid_wx:register(H, code_canvas, {Canvas, Right}, perm),
     %% The zoom is the canvas's right-click menu (zoom_menu), and ctrl +
     %% wheel, ctrl + up/down at the mouse, ctrl + 0 for 100 %.
@@ -77,8 +77,8 @@ new1(H, Where, Tabs, #{colours := Colours}) ->
 			     fun() -> candid_wx:text(H, TabsP, "", {200, 200, 200}) end),
     wxSizer:add(Bar1, EdS, [{flag, ?wxALIGN_CENTER_VERTICAL}]),
     Btns =:= [] orelse wxSizer:add(Col, Bar, [{flag, ?wxTOP bor ?wxEXPAND}, {border, 4}]),
-    %% two pixels of Box round it: the frame that says the keys are here
-    wxSizer:add(BoxS, Canvas, [{flag, ?wxALL}, {border, 2}]),
+    %% where the keys go is said by the ring round the view (canvas/4)
+    wxSizer:add(BoxS, Canvas, []),
     wxSizer:add(wxWindow:getSizer(Right), Box, [{proportion, 1}, {flag, ?wxEXPAND}]),
     wxWindow:hide(Box),
     %% A trace from the solver (csp_solve): what it is, and the step tool.
@@ -248,7 +248,7 @@ head(H, Body, BS, Tab = #{binds := {M, Bs}, vars := Vars, prefix := P}) ->
 %%% stays there. Ctrl + 0 is 100 % again.
 
 
-canvas(H, Parent, Right) ->
+canvas(H, Parent, Right, Ring) ->
     C = wxPanel:new(Parent, [{style, ?wxFULL_REPAINT_ON_RESIZE bor ?wxWANTS_CHARS}]),
     wxWindow:setFont(C, candid_wx:font(H)),
     wxWindow:setBackgroundStyle(C, ?wxBG_STYLE_PAINT),
@@ -300,15 +300,12 @@ canvas(H, Parent, Right) ->
 					  ets:delete(Ids, code_press),
 					  wxEvent:skip(O)
 				  end}]),
-    Idle = wxWindow:getBackgroundColour(Parent),
+    %% Where the keys go: the ring round the view (candid_wx's code ring),
+    %% not Box's ground -- Box fills the view, and lit it was a blue page
+    %% under a short program.
     [wxPanel:connect(C, Ev, [{callback,
                               fun(_E, O) ->
-                                      wxWindow:setBackgroundColour(
-                                        Parent, case Ev of
-                                                    set_focus -> ?FOCUS_RGB;
-                                                    kill_focus -> Idle
-                                                end),
-                                      wxWindow:refresh(Parent),
+                                      candid_wx:ring_on(H, Ring, Ev =:= set_focus),
                                       Pid ! {candid_wx, {code, case Ev of
                                                                    set_focus -> "focus=on";
                                                                    kill_focus -> "focus=off"

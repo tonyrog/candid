@@ -12,14 +12,21 @@
 pane(H = #{env := Env}, Title) ->
     wx:set_env(Env),
     {P, S} = candid_wx:dock_pane(H, Title, right, {csp_chat_wx, close}),
-    Log = wxTextCtrl:new(P, ?wxID_ANY, [{style, ?wxTE_MULTILINE bor ?wxTE_READONLY
-					 bor ?wxTE_RICH2 bor ?wxTE_WORDWRAP}]),
+    {LogR, Log} = candid_wx:focus_ring(
+		    H, P, fun(R) ->
+				  wxTextCtrl:new(R, ?wxID_ANY,
+						 [{style, ?wxTE_MULTILINE bor ?wxTE_READONLY
+						   bor ?wxTE_RICH2 bor ?wxTE_WORDWRAP}])
+			  end),
     wxWindow:setFont(Log, candid_wx:font(H)),
     candid_wx:bg(H, Log, {27, 27, 27}),
-    wxSizer:add(S, Log, [{proportion, 1}, {flag, ?wxEXPAND}]),
+    wxSizer:add(S, LogR, [{proportion, 1}, {flag, ?wxEXPAND}]),
     Foot = wxBoxSizer:new(?wxHORIZONTAL),
-    In = wxTextCtrl:new(P, ?wxID_ANY, [{style, ?wxTE_MULTILINE},
-				       {size, {-1, 60}}]),
+    {InR, In} = candid_wx:focus_ring(
+		  H, P, fun(R) ->
+				wxTextCtrl:new(R, ?wxID_ANY, [{style, ?wxTE_MULTILINE},
+							      {size, {-1, 60}}])
+			end),
     wxWindow:setFont(In, candid_wx:font(H)),
     candid_wx:bg(H, In, {17, 17, 17}),
     candid_wx:fg(H, In, {238, 238, 238}),
@@ -33,7 +40,7 @@ pane(H = #{env := Env}, Title) ->
 			       wxTextCtrl:clear(In);
 			  (_E, O) -> wxEvent:skip(O)
 		       end}]),
-    wxSizer:add(Foot, In, [{proportion, 1}, {flag, ?wxEXPAND}]),
+    wxSizer:add(Foot, InR, [{proportion, 1}, {flag, ?wxEXPAND}]),
     Busy = wxStaticText:new(P, ?wxID_ANY, "  ", [{size, {30, -1}}]),
     candid_wx:fg(H, Busy, {255, 187, 51}),
     wxSizer:add(Foot, Busy, [{flag, ?wxLEFT bor ?wxALIGN_CENTER_VERTICAL}, {border, 6}]),

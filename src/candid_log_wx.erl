@@ -12,11 +12,15 @@
 pane(H = #{env := Env}, Title) ->
     wx:set_env(Env),
     {P, S} = candid_wx:dock_pane(H, Title, left, {candid_log_wx, close}),
-    Log = wxTextCtrl:new(P, ?wxID_ANY, [{style, ?wxTE_MULTILINE bor ?wxTE_READONLY
-					 bor ?wxTE_RICH2 bor ?wxTE_WORDWRAP}]),
+    {LogR, Log} = candid_wx:focus_ring(
+		    H, P, fun(R) ->
+				  wxTextCtrl:new(R, ?wxID_ANY,
+						 [{style, ?wxTE_MULTILINE bor ?wxTE_READONLY
+						   bor ?wxTE_RICH2 bor ?wxTE_WORDWRAP}])
+			  end),
     wxWindow:setFont(Log, candid_wx:font(H)),
     candid_wx:bg(H, Log, {27, 27, 27}),
-    wxSizer:add(S, Log, [{proportion, 1}, {flag, ?wxEXPAND}]),
+    wxSizer:add(S, LogR, [{proportion, 1}, {flag, ?wxEXPAND}]),
     Foot = wxBoxSizer:new(?wxHORIZONTAL),
     wxSizer:addStretchSpacer(Foot),
     Pid = self(),

@@ -14,14 +14,18 @@ pane(H = #{env := Env}, Title, Ks, K0, Ts, T0) ->
     wx:set_env(Env),
     {P, S} = candid_wx:dock_pane(H, Title, right, {csp_solve_wx, close}),
     Pid = self(),
-    Text = wxTextCtrl:new(P, ?wxID_ANY, [{style, ?wxTE_MULTILINE bor ?wxTE_RICH2}]),
+    {TextR, Text} = candid_wx:focus_ring(
+		      H, P, fun(R) ->
+				    wxTextCtrl:new(R, ?wxID_ANY,
+						   [{style, ?wxTE_MULTILINE bor ?wxTE_RICH2}])
+			    end),
     wxWindow:setFont(Text, candid_wx:font(H)),
     candid_wx:bg(H, Text, {17, 17, 17}),
     candid_wx:fg(H, Text, {238, 238, 238}),
     wxWindow:setToolTip(Text, "a line: assume | invariant | reach, then a "
 			"condition on one cycle -- X what it reads, X' what it "
 			"leaves, A => B; // a comment"),
-    wxSizer:add(S, Text, [{proportion, 1}, {flag, ?wxEXPAND}]),
+    wxSizer:add(S, TextR, [{proportion, 1}, {flag, ?wxEXPAND}]),
     Foot = wxBoxSizer:new(?wxHORIZONTAL),
     put(csp_solve_k, K0),
     put(csp_solve_t, T0),
